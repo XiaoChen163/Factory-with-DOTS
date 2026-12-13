@@ -9,7 +9,7 @@ public partial class PlayerCommandResultExportSystem : SystemBase
     {
         if (!PlayerCommandRuntimeServices.TryGetMailbox(World, out PlayerCommandMailbox mailbox))
             return;
-        EntityQuery query = GetEntityQuery(ComponentType.ReadOnly<PlayerIdentity>());
+        EntityQuery query = GetEntityQuery(ComponentType.ReadOnly<PlayerTag>());
         using NativeArray<Entity> entities = query.ToEntityArray(Allocator.Temp);
         for (int i = 0; i < entities.Length; i++)
         {

@@ -166,7 +166,6 @@ MonoBehaviour:
   m_EditorClassIdentifier: Factory.Runtime::GameUiController
   rootTree: {fileID: 9197481963319205126, guid: 1bb52409315061847a4dd8aa6229781f, type: 3}
   presentationCatalog: {fileID: 11400000, guid: 184499a7c08690b438114e3da7994a5d, type: 2}
-  localPlayerId: 1
 --- !u!114 &148152072
 MonoBehaviour:
   m_ObjectHideFlags: 0

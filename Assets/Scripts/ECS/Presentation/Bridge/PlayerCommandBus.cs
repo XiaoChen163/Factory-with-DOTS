@@ -48,7 +48,7 @@ public sealed class PlayerCommandMailbox
 
     internal void Publish(PlayerCommandResult result) => results.Enqueue(result);
 
-    internal bool TryTakeResult(PlayerId player, out PlayerCommandResult result)
+    internal bool TryTakeResult(Entity player, out PlayerCommandResult result)
     {
         int count = results.Count;
         for (int i = 0; i < count; i++)
@@ -69,11 +69,11 @@ public sealed class PlayerCommandMailbox
 public sealed class PlayerCommandBus
 {
     private readonly PlayerCommandMailbox mailbox;
-    private readonly PlayerId player;
+    private readonly Entity player;
     private ulong nextRequestId = 1;
     private ulong nextSequence = 1;
 
-    public PlayerCommandBus(PlayerId player, PlayerCommandMailbox mailbox)
+    public PlayerCommandBus(Entity player, PlayerCommandMailbox mailbox)
     {
         this.player = player;
         this.mailbox = mailbox ?? throw new ArgumentNullException(nameof(mailbox));
@@ -119,7 +119,7 @@ public sealed class PlayerCommandBus
 public static class PlayerCommandRuntimeServices
 {
     private static readonly Dictionary<World, PlayerCommandMailbox> mailboxes = new();
-    private static readonly Dictionary<World, Dictionary<PlayerId, PlayerCommandBus>> buses = new();
+    private static readonly Dictionary<World, Dictionary<Entity, PlayerCommandBus>> buses = new();
 
     public static PlayerCommandMailbox GetOrCreateMailbox(World world)
     {
@@ -133,12 +133,19 @@ public static class PlayerCommandRuntimeServices
         return mailbox;
     }
 
-    public static PlayerCommandBus GetOrCreateBus(World world, PlayerId player)
+    public static Entity GetLocalPlayer(World world)
+    {
+        using EntityQuery query = world.EntityManager.CreateEntityQuery(
+            ComponentType.ReadOnly<LocalPlayerTag>(), ComponentType.ReadOnly<PlayerTag>());
+        return query.GetSingletonEntity();
+    }
+
+    public static PlayerCommandBus GetOrCreateBus(World world, Entity player)
     {
         PlayerCommandMailbox mailbox = GetOrCreateMailbox(world);
-        if (!buses.TryGetValue(world, out Dictionary<PlayerId, PlayerCommandBus> worldBuses))
+        if (!buses.TryGetValue(world, out Dictionary<Entity, PlayerCommandBus> worldBuses))
         {
-            worldBuses = new Dictionary<PlayerId, PlayerCommandBus>();
+            worldBuses = new Dictionary<Entity, PlayerCommandBus>();
             buses.Add(world, worldBuses);
         }
         if (!worldBuses.TryGetValue(player, out PlayerCommandBus bus))

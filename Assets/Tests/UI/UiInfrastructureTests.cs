@@ -34,7 +34,6 @@ namespace Factory.Tests
                 EntityManager.AddComponentData(singleton, new FactoryDatabase { Value = database });
                 var definition = asset.buildings.Single(b => b.key == "test_machine_m");
                 Entity owner = EntityManager.CreateEntity();
-                EntityManager.AddComponentData(owner, new ItemContainerIdentity { RuntimeId = 123 });
                 EntityManager.AddComponentData(owner, new BuildingIdentity
                     { BuildingDefinition = new BuildingDefinitionId { Value = definition.id } });
                 EntityManager.AddComponentData(owner, new GridPlacement { Kind = BuildingKind.Processor });
@@ -55,7 +54,7 @@ namespace Factory.Tests
                 hub = new UiDataHub();
                 UiRuntimeServices.Attach(TestWorld, hub);
                 BuildingSnapshot received = null;
-                using IDisposable subscription = hub.Buildings.Subscribe(new BuildingRuntimeId(123), value => received = value);
+                using IDisposable subscription = hub.Buildings.Subscribe(owner, value => received = value);
                 UpdateSystem(GetOrCreateManagedSystem<UiSnapshotExportSystem>());
                 Assert.That(received.Processor.SelectedRecipeId, Is.EqualTo(blob.Recipes[range.Start + 1].Id));
                 Assert.That(received.Processor.Outputs.Select(s => s.OutputPortNumber), Is.EqualTo(new ushort[] { 17, 6 }));
@@ -135,7 +134,7 @@ namespace Factory.Tests
                 left, new VisualElement(), new VisualElement(), new VisualElement());
             manager.Register(
                 UiWindowId.Building, UiDockRegion.Left, new VisualElement());
-            BuildingRuntimeId id = new(42);
+            Entity id = EntityManager.CreateEntity();
 
             manager.Open(
                 UiWindowId.Building,
@@ -149,9 +148,8 @@ namespace Factory.Tests
         [Test]
         public void ExportSystem_ReadsInventoryOnlyWhileObservedAndRevisionChanged()
         {
-            PlayerId playerId = new() { Value = 17 };
             Entity player = EntityManager.CreateEntity();
-            EntityManager.AddComponentData(player, new PlayerIdentity { Value = playerId });
+            EntityManager.AddComponent<PlayerTag>(player);
             EntityManager.AddComponentData(player, new PlayerInventory
             {
                 SlotCount = 2,
@@ -176,7 +174,7 @@ namespace Factory.Tests
 
             InventorySnapshot received = null;
             IDisposable subscription = hub.Inventories.Subscribe(
-                playerId, value => received = value);
+                player, value => received = value);
             UpdateSystem(system);
             Assert.That(system.InventoryBufferReadsLastUpdate, Is.EqualTo(1));
             Assert.That(received, Is.Not.Null);
@@ -204,7 +202,7 @@ namespace Factory.Tests
         public void MultipleSubscribers_ShareOneObservationUntilLastDispose()
         {
             hub = new UiDataHub();
-            PlayerId id = new() { Value = 1 };
+            Entity id = EntityManager.CreateEntity();
             IDisposable first = hub.Inventories.Subscribe(id, _ => { });
             IDisposable second = hub.Inventories.Subscribe(id, _ => { });
             Assert.That(hub.Observations.PlayerCount, Is.EqualTo(1));

@@ -28,7 +28,7 @@ namespace Factory.Tests
             EntityManager.AddBuffer<ProcessorItemSlot>(processor).Add(new ProcessorItemSlot
                 { Kind = ProcessorSlotKind.Output, Count = 5, Capacity = 64 });
             var resolver = GetOrCreateManagedSystem<HealthResolveSystem>();
-            VitalIdentity identity = resolver.InitializeTarget(processor, 10, ZeroHealthOutcome.Disable);
+            LifeGeneration generation = resolver.InitializeTarget(processor, 10, ZeroHealthOutcome.Disable);
             SystemHandle processSystem = TestWorld.GetOrCreateSystem<ItemProcessSystem>();
             // Group ordering is covered in HealthResolveTests; keep this fixture limited to production.
             void Advance()
@@ -37,7 +37,7 @@ namespace Factory.Tests
                 processSystem.Update(TestWorld.Unmanaged);
                 EntityManager.CompleteAllTrackedJobs();
             }
-            resolver.Submit(new HealthRequest { Target = processor, TargetIdentity = identity,
+            resolver.Submit(new HealthRequest { Target = processor, TargetGeneration = generation,
                 Amount = 10, SourceStableId = 1, RequestId = 1 });
             resolver.FlushInbox();
             processSystem.Update(TestWorld.Unmanaged);
@@ -160,7 +160,7 @@ namespace Factory.Tests
             database = CreateMultiRecipeDatabase();
             Entity processor = EntityManager.CreateEntity();
             EntityManager.AddBuffer<ProcessorItemSlot>(processor);
-            Entity player = CreateInventoryOwner(1, 2);
+            Entity player = CreateInventoryOwner(2);
             DynamicBuffer<ProcessorItemSlot> processorSlots =
                 EntityManager.GetBuffer<ProcessorItemSlot>(processor);
             DynamicBuffer<InventorySlot> playerSlots =
@@ -225,7 +225,7 @@ namespace Factory.Tests
             database = CreateMultiRecipeDatabase();
             Entity processor = EntityManager.CreateEntity();
             EntityManager.AddBuffer<ProcessorItemSlot>(processor);
-            Entity player = CreateInventoryOwner(1, 2);
+            Entity player = CreateInventoryOwner(2);
             DynamicBuffer<ProcessorItemSlot> processorSlots =
                 EntityManager.GetBuffer<ProcessorItemSlot>(processor);
             DynamicBuffer<InventorySlot> playerSlots =
@@ -299,13 +299,21 @@ namespace Factory.Tests
             EntityManager.AddBuffer<ItemTransferReceiptCurrent>(processor).Add(default);
             EntityManager.AddBuffer<ItemTransferReceiptNext>(processor).Add(default);
 
+            Entity removed = EntityManager.Instantiate(processor);
+            EntityManager.DestroyEntity(removed);
             Entity nonPlayerOwner = EntityManager.CreateEntity();
             EntityManager.AddBuffer<RecipeSelectionResult>(nonPlayerOwner);
             DynamicBuffer<RecipeSelectionCommand> commands =
                 EntityManager.AddBuffer<RecipeSelectionCommand>(nonPlayerOwner);
             commands.Add(new RecipeSelectionCommand
             {
-                BuildingCell = new GridCell(new Unity.Mathematics.int2(0, 0)),
+                Building = removed,
+                Recipe = new RecipeId { Value = 1 }
+            });
+            commands.Add(new RecipeSelectionCommand
+            {
+                Header = new PlayerCommandHeader { ClientSequence = 1 },
+                Building = processor,
                 Recipe = new RecipeId { Value = 1 }
             });
 
@@ -316,9 +324,10 @@ namespace Factory.Tests
 
             DynamicBuffer<RecipeSelectionResult> results =
                 EntityManager.GetBuffer<RecipeSelectionResult>(nonPlayerOwner);
-            Assert.That(results.Length, Is.EqualTo(1));
-            Assert.That(results[0].Success, Is.EqualTo(1));
-            Assert.That(results[0].FailureReason,
+            Assert.That(results.Length, Is.EqualTo(2));
+            Assert.That(results[0].FailureReason, Is.EqualTo(RecipeSelectionFailureReason.BuildingNotFound));
+            Assert.That(results[1].Success, Is.EqualTo(1));
+            Assert.That(results[1].FailureReason,
                 Is.EqualTo(RecipeSelectionFailureReason.None));
             Assert.That(EntityManager.GetBuffer<ItemInputPortCurrent>(processor).Length, Is.Zero);
             Assert.That(EntityManager.GetBuffer<ItemInputPortNext>(processor).Length, Is.Zero);
@@ -447,11 +456,9 @@ namespace Factory.Tests
             EntityManager.AddComponentData(
                 databaseEntity,
                 new FactoryDatabase { Value = database });
-            Entity player = CreateInventoryOwner(11, 2);
-            EntityManager.AddComponentData(player, new PlayerIdentity
-            {
-                Value = new PlayerId { Value = 11 }
-            });
+            Entity player = CreateInventoryOwner(2);
+            EntityManager.AddComponent<PlayerTag>(player);
+            Entity storage = CreateInventoryOwner(2);
             EntityManager.AddComponentData(player, new PlayerInventory
             {
                 SlotCount = 2
@@ -461,12 +468,12 @@ namespace Factory.Tests
                 {
                     Header = new PlayerCommandHeader
                     {
-                        Player = new PlayerId { Value = 11 },
+                        Player = player,
                         RequestId = 7,
                         ClientSequence = 1
                     },
-                    Source = InventoryEndpoint(ItemOwnerKind.Player, 11, 0),
-                    Destination = InventoryEndpoint(ItemOwnerKind.Storage, 22, 0),
+                    Source = InventoryEndpoint(ItemOwnerKind.Player, player, 0),
+                    Destination = InventoryEndpoint(ItemOwnerKind.Storage, storage, 0),
                     ExpectedItemType = new ItemId { Value = 1 },
                     Amount = 4
                 });
@@ -479,7 +486,6 @@ namespace Factory.Tests
                 Count = 5
             };
 
-            Entity storage = CreateInventoryOwner(22, 2);
             EntityManager.AddComponentData(storage, new StorageState
             {
                 SlotCount = 2,
@@ -538,13 +544,9 @@ namespace Factory.Tests
             Assert.That(ports[1].Value.Enabled, Is.EqualTo(secondFree > 0 ? 1 : 0));
         }
 
-        private Entity CreateInventoryOwner(ulong runtimeId, int slotCount)
+        private Entity CreateInventoryOwner(int slotCount)
         {
             Entity entity = EntityManager.CreateEntity();
-            EntityManager.AddComponentData(entity, new ItemContainerIdentity
-            {
-                RuntimeId = runtimeId
-            });
             DynamicBuffer<InventorySlot> slots =
                 EntityManager.AddBuffer<InventorySlot>(entity);
             slots.ResizeUninitialized(slotCount);
@@ -555,13 +557,13 @@ namespace Factory.Tests
 
         private static ItemEndpoint InventoryEndpoint(
             ItemOwnerKind kind,
-            ulong runtimeId,
+            Entity owner,
             ushort slotIndex)
         {
             return new ItemEndpoint
             {
                 OwnerKind = kind,
-                OwnerRuntimeId = runtimeId,
+                Owner = owner,
                 Domain = ItemSlotDomain.Inventory,
                 SlotIndex = slotIndex
             };

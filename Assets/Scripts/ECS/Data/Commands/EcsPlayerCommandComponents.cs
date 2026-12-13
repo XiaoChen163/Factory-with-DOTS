@@ -3,7 +3,7 @@ using Unity.Mathematics;
 
 public struct PlayerCommandHeader
 {
-    public PlayerId Player;
+    public Entity Player;
     public ulong RequestId;
     public ulong ClientSequence;
 }
@@ -41,7 +41,7 @@ public enum PlayerCommandFailureReason : byte
 public struct RecipeSelectionCommand : IBufferElementData
 {
     public PlayerCommandHeader Header;
-    public GridCell BuildingCell;
+    public Entity Building;
     public RecipeId Recipe;
 }
 
@@ -57,7 +57,7 @@ public enum RecipeSelectionFailureReason : byte
 public struct RecipeSelectionResult : IBufferElementData
 {
     public PlayerCommandHeader Header;
-    public GridCell BuildingCell;
+    public Entity Building;
     public RecipeId Recipe;
     public byte Success;
     public RecipeSelectionFailureReason FailureReason;
@@ -80,7 +80,7 @@ public enum ItemSlotDomain : byte
 public struct ItemEndpoint
 {
     public ItemOwnerKind OwnerKind;
-    public ulong OwnerRuntimeId;
+    public Entity Owner;
     public ItemSlotDomain Domain;
     public ushort SlotIndex;
 }

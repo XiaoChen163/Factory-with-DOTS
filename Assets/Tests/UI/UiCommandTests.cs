@@ -14,12 +14,12 @@ namespace Factory.Tests
         [Test]
         public void Bus_AssignsMonotonicHeaders_AndIngressIsolatesPlayers()
         {
-            Entity first = CreatePlayer(1);
-            Entity second = CreatePlayer(2);
+            Entity first = CreatePlayer();
+            Entity second = CreatePlayer();
             PlayerCommandMailbox mailbox =
                 PlayerCommandRuntimeServices.GetOrCreateMailbox(TestWorld);
-            PlayerCommandBus secondBus = new(new PlayerId { Value = 2 }, mailbox);
-            PlayerCommandBus firstBus = new(new PlayerId { Value = 1 }, mailbox);
+            PlayerCommandBus secondBus = new(second, mailbox);
+            PlayerCommandBus firstBus = new(first, mailbox);
 
             ulong firstRequest = firstBus.Submit(new RecipeSelectionCommand
             {
@@ -47,16 +47,15 @@ namespace Factory.Tests
             Assert.That(secondRequest, Is.EqualTo(2));
             Assert.That(firstRecipe.Header.ClientSequence, Is.EqualTo(1));
             Assert.That(firstMove.Header.ClientSequence, Is.EqualTo(2));
-            Assert.That(firstRecipe.Header.Player.Value, Is.EqualTo(1));
-            Assert.That(secondRecipe.Header.Player.Value, Is.EqualTo(2));
+            Assert.That(firstRecipe.Header.Player, Is.EqualTo(first));
+            Assert.That(secondRecipe.Header.Player, Is.EqualTo(second));
             Assert.That(secondRecipe.Recipe.Value, Is.EqualTo(8));
         }
 
         [Test]
         public void RuntimeServices_SharesSequenceAcrossUiAndBuildEntryPoints()
         {
-            CreatePlayer(5);
-            PlayerId player = new() { Value = 5 };
+            Entity player = CreatePlayer();
             PlayerCommandBus uiEntry =
                 PlayerCommandRuntimeServices.GetOrCreateBus(TestWorld, player);
             PlayerCommandBus buildEntry =
@@ -67,7 +66,7 @@ namespace Factory.Tests
             UpdateSystem(GetOrCreateManagedSystem<PlayerCommandIngressSystem>());
 
             Entity entity = EntityManager.CreateEntityQuery(
-                ComponentType.ReadOnly<PlayerIdentity>()).GetSingletonEntity();
+                ComponentType.ReadOnly<PlayerTag>()).GetSingletonEntity();
             Assert.That(EntityManager.GetBuffer<RecipeSelectionCommand>(entity)[0]
                 .Header.ClientSequence, Is.EqualTo(1));
             Assert.That(EntityManager.GetBuffer<GridBuildPlayerCommand>(entity)[0]
@@ -78,15 +77,15 @@ namespace Factory.Tests
         [Test]
         public void Ingress_RejectsDuplicateSequence_AndReturnsOnlyToOwningPlayer()
         {
-            Entity player = CreatePlayer(7);
+            Entity player = CreatePlayer();
             EntityManager.AddComponentData(player, new PlayerCommandSequenceState
             {
                 LastAcceptedSequence = 4
             });
             PlayerCommandMailbox mailbox =
                 PlayerCommandRuntimeServices.GetOrCreateMailbox(TestWorld);
-            PlayerCommandBus ownerBus = new(new PlayerId { Value = 7 }, mailbox);
-            PlayerCommandBus otherBus = new(new PlayerId { Value = 8 }, mailbox);
+            PlayerCommandBus ownerBus = new(player, mailbox);
+            PlayerCommandBus otherBus = new(CreatePlayer(), mailbox);
             PlayerCommandResult? ownerResult = null;
             PlayerCommandResult? otherResult = null;
             ownerBus.ResultReceived += value => ownerResult = value;
@@ -102,6 +101,24 @@ namespace Factory.Tests
             Assert.That(ownerResult.Value.FailureReason,
                 Is.EqualTo(PlayerCommandFailureReason.SequenceDuplicate));
             Assert.That(EntityManager.GetBuffer<RecipeSelectionCommand>(player).Length, Is.Zero);
+        }
+
+        [Test]
+        public void Ingress_RejectsDestroyedPlayerWithoutRoutingToReplacement()
+        {
+            Entity original = CreatePlayer();
+            var bus = PlayerCommandRuntimeServices.GetOrCreateBus(TestWorld, original);
+            PlayerCommandResult? response = null;
+            bus.ResultReceived += value => response = value;
+            bus.Submit(new RecipeSelectionCommand());
+            EntityManager.DestroyEntity(original);
+            Entity replacement = CreatePlayer();
+
+            UpdateSystem(GetOrCreateManagedSystem<PlayerCommandIngressSystem>());
+            bus.PumpResults();
+
+            Assert.That(response?.FailureReason, Is.EqualTo(PlayerCommandFailureReason.PlayerNotFound));
+            Assert.That(EntityManager.HasBuffer<RecipeSelectionCommand>(replacement), Is.False);
         }
 
         [Test]
@@ -121,13 +138,10 @@ namespace Factory.Tests
             Assert.That(ItemDragController.CanDrop(iron, output), Is.False);
         }
 
-        private Entity CreatePlayer(ulong id)
+        private Entity CreatePlayer()
         {
             Entity entity = EntityManager.CreateEntity();
-            EntityManager.AddComponentData(entity, new PlayerIdentity
-            {
-                Value = new PlayerId { Value = id }
-            });
+            EntityManager.AddComponent<PlayerTag>(entity);
             return entity;
         }
     }

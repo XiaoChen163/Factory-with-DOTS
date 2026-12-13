@@ -14,12 +14,8 @@ public enum HealthRequestKind : byte { Damage, Heal, Respawn }
 public struct HealthPolicy : IComponentData { public ZeroHealthOutcome OnZero; }
 public struct VitalStatus : IComponentData { public VitalState Value; }
 
-// Separate from player, building and inventory IDs. Stable for this world's lifetime.
-public struct VitalIdentity : IComponentData
-{
-    public ulong Value;
-    public uint LifeGeneration;
-}
+// One entity may survive multiple lives. Respawn advances this counter.
+public struct LifeGeneration : IComponentData { public uint Value; }
 
 public struct CombatFaction : IComponentData { public uint Value; }
 public struct DamageTargetOwner : IComponentData { public Entity Value; }
@@ -28,14 +24,14 @@ public struct DamageSource : IComponentData
 {
     public int Amount;
     public DamageType Type;
-    public ulong InstigatorIdentity;
+    public Entity Instigator;
     public ItemId SourceItemId;
     public uint FactionSnapshot;
 }
 
 public struct PendingVitalTransition : IComponentData
 {
-    public VitalIdentity Identity;
+    public LifeGeneration Generation;
     public VitalState Outcome;
     public ulong GeneratedTick;
     public ulong EffectiveTick;
@@ -53,10 +49,10 @@ public struct HealthRequest
 {
     public HealthRequestKind Kind;
     public Entity Target;
-    public VitalIdentity TargetIdentity;
+    public LifeGeneration TargetGeneration;
     public int Amount;
     public DamageType DamageType;
-    public ulong InstigatorIdentity;
+    public Entity Instigator;
     public Entity SourceEntity;
     public ItemId SourceItemId;
     public uint SourceFactionSnapshot;
@@ -89,7 +85,7 @@ public struct HealthEvent
     public HealthEventKind Kind;
     public HealthRequest Request;
     public Entity Target;
-    public VitalIdentity Identity;
+    public LifeGeneration Generation;
     public ulong GeneratedTick;
     public ulong EffectiveTick;
     public ulong TransitionSequence;
@@ -101,7 +97,7 @@ public struct HealthEvent
 
 public struct HealthSnapshot
 {
-    public VitalIdentity Identity;
+    public LifeGeneration Generation;
     public Health Health;
     public VitalState State;
     public bool HasPendingTransition;

@@ -105,7 +105,7 @@ namespace Factory.Tests
         {
             Place(14,0); Place(22,1); Place(18,2);
             var player=EntityManager.CreateEntity();
-            EntityManager.AddComponentData(player,new PlayerIdentity { Value=new PlayerId { Value=7 } });
+            EntityManager.AddComponent<PlayerTag>(player);
             EntityManager.AddComponentData(player,new PlayerInventory { SlotCount=2 });
             var inventory=EntityManager.AddBuffer<InventorySlot>(player);
             inventory.Add(default); inventory.Add(default);
@@ -118,7 +118,7 @@ namespace Factory.Tests
                 EntityManager.SetComponentData(node,new BeltState { CurrentItem=items[i] });
             }
             EntityManager.GetBuffer<GridBuildCommand>(grid).Add(new GridBuildCommand
-            { Type=GridBuildCommandType.Remove,StartCell=Cell(1),Player=new PlayerId { Value=7 } });
+            { Type=GridBuildCommandType.Remove,StartCell=Cell(1),Player=player });
             UpdateSystem(build);
             Assert.That(EntityManager.GetBuffer<GridBuildResult>(grid)[0].AffectedCount,Is.EqualTo(3));
             foreach(var item in items) Assert.That(EntityManager.Exists(item),Is.False);
@@ -175,14 +175,15 @@ namespace Factory.Tests
         [TestCase(true)]
         public void Cancellation_BeforePlaybackRemovesEntryAndAnyQueuedBody(bool complete)
         {
+            Entity initiator = EntityManager.CreateEntity(typeof(PlayerTag));
             var commands=EntityManager.GetBuffer<GridBuildCommand>(grid);
             commands.Add(new GridBuildCommand { Type=GridBuildCommandType.Place,
                 BuildingDefinition=new BuildingDefinitionId { Value=14 },StartCell=Cell(0),PlacementRequestId=100,
-                Player=new PlayerId { Value=1 } });
+                Player=initiator });
             if(complete) commands.Add(new GridBuildCommand { Type=GridBuildCommandType.PlaceVerticalBeltPath,
                 BuildingDefinition=new BuildingDefinitionId { Value=14 },StartCell=Cell(0),EndCell=Cell(3) });
             commands.Add(new GridBuildCommand { Type=GridBuildCommandType.CancelVerticalBeltPlacement,
-                StartCell=Cell(0),PlacementRequestId=100,Player=new PlayerId { Value=1 } });
+                StartCell=Cell(0),PlacementRequestId=100,Player=initiator });
             UpdateSystem(build);
             var results=EntityManager.GetBuffer<GridBuildResult>(grid);
             foreach(var result in results) Assert.That(result.Success,Is.EqualTo(1),result.FailureReason.ToString());
@@ -198,12 +199,13 @@ namespace Factory.Tests
         [TestCase(0,1)]
         public void Cancellation_MatchesOriginalPlacementAndIsIdempotent(int token,int player)
         {
+            Entity initiator = EntityManager.CreateEntity(typeof(PlayerTag));
             var commands=EntityManager.GetBuffer<GridBuildCommand>(grid);
             commands.Add(new GridBuildCommand { Type=GridBuildCommandType.Place,
                 BuildingDefinition=new BuildingDefinitionId { Value=14 },StartCell=Cell(0),PlacementRequestId=100,
-                Player=new PlayerId { Value=1 } });
+                Player=initiator });
             commands.Add(new GridBuildCommand { Type=GridBuildCommandType.CancelVerticalBeltPlacement,
-                StartCell=Cell(0),PlacementRequestId=(ulong)token,Player=new PlayerId { Value=(ulong)player } });
+                StartCell=Cell(0),PlacementRequestId=(ulong)token,Player=player == 1 ? initiator : grid });
             UpdateSystem(build);
             var index=GetOrCreateManagedSystem<VerticalConnectorIndexSystem>();
             Assert.That(index.TryGet(Cell(0),out _),Is.True,"A failed or stale placement must not remove another entry.");
@@ -211,7 +213,7 @@ namespace Factory.Tests
             {
                 EntityManager.GetBuffer<GridBuildCommand>(grid).Add(new GridBuildCommand
                 { Type=GridBuildCommandType.CancelVerticalBeltPlacement,StartCell=Cell(0),
-                    PlacementRequestId=100,Player=new PlayerId { Value=1 } });
+                    PlacementRequestId=100,Player=initiator });
                 UpdateSystem(build);
                 Assert.That(EntityManager.GetBuffer<GridBuildResult>(grid)[0].Success,Is.EqualTo(1));
                 Assert.That(index.TryGet(Cell(0),out _),Is.False);

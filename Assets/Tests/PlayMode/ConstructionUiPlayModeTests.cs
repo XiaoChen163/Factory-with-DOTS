@@ -32,8 +32,8 @@ namespace Factory.Tests
             Assert.That(controller.DataHub, Is.Not.Null);
             Assert.That(controller.Windows, Is.Not.Null);
 
-            controller.ToggleBackpack(new PlayerId { Value = 1 });
-            controller.OpenBuilding(new BuildingRuntimeId(123));
+            controller.ToggleBackpack(PlayerCommandRuntimeServices.GetLocalPlayer(World.DefaultGameObjectInjectionWorld));
+            controller.OpenBuilding(new Entity { Index = 123, Version = 1 });
             Assert.That(controller.Windows.IsOpen(UiWindowId.Backpack), Is.True);
             Assert.That(controller.Windows.IsOpen(UiWindowId.Building), Is.True);
 
@@ -87,8 +87,8 @@ namespace Factory.Tests
             yield return null;
 
             GameUiController controller = Object.FindFirstObjectByType<GameUiController>();
-            controller.ToggleBackpack(new PlayerId { Value = 1 });
-            controller.OpenBuilding(new BuildingRuntimeId(123));
+            controller.ToggleBackpack(PlayerCommandRuntimeServices.GetLocalPlayer(World.DefaultGameObjectInjectionWorld));
+            controller.OpenBuilding(new Entity { Index = 123, Version = 1 });
             controller.HandleCancel();
 
             Assert.That(controller.Windows.IsOpen(UiWindowId.Backpack), Is.False);

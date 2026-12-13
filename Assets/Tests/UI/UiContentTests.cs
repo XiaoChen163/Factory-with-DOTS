@@ -1,3 +1,4 @@
+using Unity.Entities;
 using NUnit.Framework;
 using UnityEngine.UIElements;
 
@@ -122,7 +123,7 @@ namespace Factory.Tests
 
             BuildingSnapshot second = ProcessorBuilding(
                 new RecipeId { Value = 1 });
-            second.RuntimeId = new BuildingRuntimeId(2);
+            second.Building = new Entity { Index = 2, Version = 1 };
             second.Processor.SelectedRecipeId = new RecipeId { Value = 1 };
             view.Render(second);
 
@@ -188,7 +189,7 @@ namespace Factory.Tests
         private static BuildingSnapshot ProcessorBuilding(params RecipeId[] recipes) =>
             new()
             {
-                RuntimeId = new BuildingRuntimeId(1),
+                Building = new Entity { Index = 1, Version = 1 },
                 BuildingDefinitionId = new BuildingDefinitionId { Value = 1 },
                 Kind = BuildingKind.Processor,
                 IsAvailable = true,

@@ -11,7 +11,7 @@ public struct VerticalBeltNode : IComponentData
 // Correlates a provisional entry with the player command that created it.
 public struct VerticalBeltPlacementToken : IComponentData
 {
-    public PlayerId Player;
+    public Entity Player;
     public ulong RequestId;
 }
 

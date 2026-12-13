@@ -9,7 +9,7 @@ public sealed class GameUiController : MonoBehaviour
 {
     [SerializeField] private VisualTreeAsset rootTree;
     [SerializeField] private FactoryPresentationCatalog presentationCatalog;
-    [SerializeField] private uint localPlayerId = 1;
+    private Entity localPlayer;
 
     private UIDocument document;
     private World attachedWorld;
@@ -28,7 +28,7 @@ public sealed class GameUiController : MonoBehaviour
     private Button gridLayerUpButton;
     private Button gridLayerAutoButton;
     private ulong pendingRecipeRequest;
-    private BuildingRuntimeId openBuildingId;
+    private Entity openBuilding;
     private bool buildCatalogRendered;
     private readonly BuildingDefinitionId[] buildShortcuts =
         new BuildingDefinitionId[BuildShortcutBarView.SlotCount];
@@ -81,13 +81,13 @@ public sealed class GameUiController : MonoBehaviour
             presentationCatalog);
         buildCatalogView.BuildingSelected += OnBuildingSelected;
         attachedWorld = World.DefaultGameObjectInjectionWorld;
-        commandBus = PlayerCommandRuntimeServices.GetOrCreateBus(
-            attachedWorld, new PlayerId { Value = localPlayerId });
+        localPlayer = PlayerCommandRuntimeServices.GetLocalPlayer(attachedWorld);
+        commandBus = PlayerCommandRuntimeServices.GetOrCreateBus(attachedWorld, localPlayer);
         commandBus.ResultReceived += OnCommandResult;
         backpackView.SetEndpointFactory(slot => new ItemEndpoint
         {
             OwnerKind = ItemOwnerKind.Player,
-            OwnerRuntimeId = localPlayerId,
+            Owner = localPlayer,
             Domain = ItemSlotDomain.Inventory,
             SlotIndex = slot.SlotIndex
         });
@@ -182,17 +182,17 @@ public sealed class GameUiController : MonoBehaviour
             inputMode.PrimaryPointerPressedThisFrame &&
             !inputMode.BlocksWorldInput &&
             gridInteraction != null &&
-            gridInteraction.TryGetHoveredBuilding(out BuildingRuntimeId buildingId))
-            OpenBuilding(buildingId);
+            gridInteraction.TryGetHoveredBuilding(out Entity building))
+            OpenBuilding(building);
     }
 
-    public void ToggleBackpack(PlayerId playerId) =>
+    public void ToggleBackpack(Entity player) =>
         Windows.Toggle(
             UiWindowId.Backpack,
-            () => DataHub.Inventories.Subscribe(playerId, OnInventoryChanged));
+            () => DataHub.Inventories.Subscribe(player, OnInventoryChanged));
 
-    public void OpenBuilding(BuildingRuntimeId buildingId) =>
-        OpenBuildingInternal(buildingId);
+    public void OpenBuilding(Entity building) =>
+        OpenBuildingInternal(building);
 
     public void ToggleBuildCatalog() => HandleBuildCatalogToggle();
 
@@ -290,7 +290,7 @@ public sealed class GameUiController : MonoBehaviour
         if (inputMode != null &&
             (inputMode.IsBuildMode || inputMode.IsDemolitionMode))
             return;
-        ToggleBackpack(new PlayerId { Value = localPlayerId });
+        ToggleBackpack(localPlayer);
     }
 
     public void HandleCancel()
@@ -340,18 +340,18 @@ public sealed class GameUiController : MonoBehaviour
     {
         dragController?.Cancel();
         Windows?.Close(UiWindowId.Building);
-        openBuildingId = default;
+        openBuilding = default;
     }
 
     private void OnRecipeSelected(RecipeId recipe)
     {
-        if (!openBuildingId.IsValid || LatestBuilding == null ||
+        if (openBuilding == Entity.Null || LatestBuilding == null ||
             !LatestBuilding.IsAvailable ||
-            !LatestBuilding.RuntimeId.Equals(openBuildingId))
+            !LatestBuilding.Building.Equals(openBuilding))
             return;
         pendingRecipeRequest = commandBus?.Submit(new RecipeSelectionCommand
         {
-            BuildingCell = LatestBuilding.GridCell,
+            Building = LatestBuilding.Building,
             Recipe = recipe
         }) ?? 0;
         if (pendingRecipeRequest != 0)
@@ -419,15 +419,15 @@ public sealed class GameUiController : MonoBehaviour
         buildCatalogRendered = true;
     }
 
-    private void OpenBuildingInternal(BuildingRuntimeId buildingId)
+    private void OpenBuildingInternal(Entity building)
     {
-        if (!buildingId.IsValid || (inputMode != null && inputMode.IsBuildMode))
+        if (building == Entity.Null || (inputMode != null && inputMode.IsBuildMode))
             return;
-        if (Windows.IsOpen(UiWindowId.Building) && !openBuildingId.Equals(buildingId))
+        if (Windows.IsOpen(UiWindowId.Building) && !openBuilding.Equals(building))
             Windows.Close(UiWindowId.Building);
-        openBuildingId = buildingId;
+        openBuilding = building;
         Windows.Open(UiWindowId.Building,
-            () => DataHub.Buildings.Subscribe(buildingId, OnBuildingChanged));
+            () => DataHub.Buildings.Subscribe(building, OnBuildingChanged));
     }
 
     private void OnBuildingSelected(BuildingDefinitionId id)

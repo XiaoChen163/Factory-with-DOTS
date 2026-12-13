@@ -74,20 +74,5 @@ namespace Factory.Tests
             Assert.That(result.ReadyRequestCount, Is.Zero);
             Assert.That(result.AcceptedTransferCount, Is.Zero);
         }
-
-        [Test]
-        public void BuildingRuntimeIds_AreMonotonicAndIndependentOfCell()
-        {
-            BuildingRuntimeIdAllocator allocator =
-                new BuildingRuntimeIdAllocator
-                {
-                    NextValue = 0x8000000000000000UL
-                };
-
-            ulong first = allocator.Allocate();
-            ulong second = allocator.Allocate();
-
-            Assert.That(second, Is.EqualTo(first + 1));
-        }
     }
 }

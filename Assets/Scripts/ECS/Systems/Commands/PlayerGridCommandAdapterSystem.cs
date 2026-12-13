@@ -89,8 +89,8 @@ public partial struct PlayerGridCommandAdapterSystem : ISystem
         public GridBuildPlayerCommand Command { get; }
         public int CompareTo(Envelope other)
         {
-            int player = Command.Header.Player.Value.CompareTo(
-                other.Command.Header.Player.Value);
+            int player = Command.Header.Player.CompareTo(
+                other.Command.Header.Player);
             return player != 0 ? player : Command.Header.ClientSequence.CompareTo(
                 other.Command.Header.ClientSequence);
         }
@@ -115,8 +115,6 @@ public partial class PlayerGridCommandResultSystem : SystemBase
         if (results.Length == 0 || pending.Length == 0)
             return;
 
-        EntityQuery playerQuery = GetEntityQuery(ComponentType.ReadOnly<PlayerIdentity>());
-        using NativeArray<Entity> players = playerQuery.ToEntityArray(Allocator.Temp);
         for (int resultIndex = results.Length - 1; resultIndex >= 0; resultIndex--)
         {
             GridBuildResult result = results[resultIndex];
@@ -126,23 +124,17 @@ public partial class PlayerGridCommandResultSystem : SystemBase
             PlayerCommandHeader header = pending[mappingIndex].Header;
             pending.RemoveAt(mappingIndex);
             results.RemoveAt(resultIndex);
-            for (int playerIndex = 0; playerIndex < players.Length; playerIndex++)
+            Entity player = header.Player;
+            if (!EntityManager.Exists(player) || !EntityManager.HasComponent<PlayerTag>(player) ||
+                !EntityManager.HasBuffer<GridBuildPlayerResult>(player))
+                continue;
+            EntityManager.GetBuffer<GridBuildPlayerResult>(player).Add(new GridBuildPlayerResult
             {
-                Entity player = players[playerIndex];
-                if (EntityManager.GetComponentData<PlayerIdentity>(player).Value != header.Player)
-                    continue;
-                if (!EntityManager.HasBuffer<GridBuildPlayerResult>(player))
-                    EntityManager.AddBuffer<GridBuildPlayerResult>(player);
-                EntityManager.GetBuffer<GridBuildPlayerResult>(player).Add(
-                    new GridBuildPlayerResult
-                    {
-                        Header = header,
-                        Success = result.Success,
-                        AffectedCount = result.AffectedCount,
-                        FailureReason = result.FailureReason
-                    });
-                break;
-            }
+                Header = header,
+                Success = result.Success,
+                AffectedCount = result.AffectedCount,
+                FailureReason = result.FailureReason
+            });
         }
     }
 

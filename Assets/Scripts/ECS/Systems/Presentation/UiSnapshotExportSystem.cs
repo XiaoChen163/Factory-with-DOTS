@@ -7,25 +7,15 @@ using Unity.Mathematics;
 [UpdateInGroup(typeof(PresentationSystemGroup))]
 public partial class UiSnapshotExportSystem : SystemBase
 {
-    private EntityQuery playerQuery;
-    private EntityQuery buildingQuery;
     private EntityQuery databaseQuery;
-    private readonly Dictionary<PlayerId, InventoryCache> inventoryCache = new();
-    private readonly Dictionary<BuildingRuntimeId, BuildingCache> buildingCache = new();
+    private readonly Dictionary<Entity, InventoryCache> inventoryCache = new();
+    private readonly Dictionary<Entity, BuildingCache> buildingCache = new();
 
     public int InventoryBufferReadsLastUpdate { get; private set; }
     public int BuildingBufferReadsLastUpdate { get; private set; }
 
     protected override void OnCreate()
     {
-        playerQuery = GetEntityQuery(
-            ComponentType.ReadOnly<PlayerIdentity>(),
-            ComponentType.ReadOnly<PlayerInventory>(),
-            ComponentType.ReadOnly<InventorySlot>());
-        buildingQuery = GetEntityQuery(
-            ComponentType.ReadOnly<ItemContainerIdentity>(),
-            ComponentType.ReadOnly<GridPlacement>(),
-            ComponentType.ReadOnly<BuildingIdentity>());
         databaseQuery = GetEntityQuery(ComponentType.ReadOnly<FactoryDatabase>());
     }
 
@@ -46,34 +36,24 @@ public partial class UiSnapshotExportSystem : SystemBase
         if (hub.Observations.PlayerCount == 0)
             return;
 
-        List<PlayerId> observed = new(hub.Observations.Players);
-        Dictionary<PlayerId, Entity> entities = new();
-        using NativeArray<Entity> playerEntities =
-            playerQuery.ToEntityArray(Allocator.Temp);
-        using NativeArray<PlayerIdentity> identities =
-            playerQuery.ToComponentDataArray<PlayerIdentity>(Allocator.Temp);
-        for (int i = 0; i < identities.Length; i++)
-        {
-            if (observed.Contains(identities[i].Value))
-                entities[identities[i].Value] = playerEntities[i];
-        }
-
+        List<Entity> observed = new(hub.Observations.Players);
         for (int i = 0; i < observed.Count; i++)
         {
-            PlayerId playerId = observed[i];
-            if (!entities.TryGetValue(playerId, out Entity entity))
+            Entity entity = observed[i];
+            if (!EntityManager.Exists(entity) || !EntityManager.HasComponent<PlayerTag>(entity) ||
+                !EntityManager.HasComponent<PlayerInventory>(entity) || !EntityManager.HasBuffer<InventorySlot>(entity))
             {
-                hub.Publish(playerId, new InventorySnapshot(
-                    playerId, 0, Array.Empty<ItemSlotSnapshot>(), false));
-                inventoryCache.Remove(playerId);
+                hub.Publish(entity, new InventorySnapshot(
+                    entity, 0, Array.Empty<ItemSlotSnapshot>(), false));
+                inventoryCache.Remove(entity);
                 continue;
             }
 
             PlayerInventory inventory = EntityManager.GetComponentData<PlayerInventory>(entity);
-            if (inventoryCache.TryGetValue(playerId, out InventoryCache cached) &&
+            if (inventoryCache.TryGetValue(entity, out InventoryCache cached) &&
                 cached.Revision == inventory.Revision)
             {
-                hub.Publish(playerId, cached.Snapshot);
+                hub.Publish(entity, cached.Snapshot);
                 continue;
             }
 
@@ -94,9 +74,9 @@ public partial class UiSnapshotExportSystem : SystemBase
             }
 
             InventorySnapshot snapshot = new(
-                playerId, inventory.Revision, exported);
-            inventoryCache[playerId] = new InventoryCache(inventory.Revision, snapshot);
-            hub.Publish(playerId, snapshot);
+                entity, inventory.Revision, exported);
+            inventoryCache[entity] = new InventoryCache(inventory.Revision, snapshot);
+            hub.Publish(entity, snapshot);
         }
     }
 
@@ -105,44 +85,35 @@ public partial class UiSnapshotExportSystem : SystemBase
         if (hub.Observations.BuildingCount == 0)
             return;
 
-        List<BuildingRuntimeId> observed = new(hub.Observations.Buildings);
-        Dictionary<BuildingRuntimeId, Entity> entities = new();
-        using NativeArray<Entity> buildingEntities =
-            buildingQuery.ToEntityArray(Allocator.Temp);
-        using NativeArray<ItemContainerIdentity> identities =
-            buildingQuery.ToComponentDataArray<ItemContainerIdentity>(Allocator.Temp);
-        for (int i = 0; i < identities.Length; i++)
-        {
-            BuildingRuntimeId id = new(identities[i].RuntimeId);
-            if (observed.Contains(id))
-                entities[id] = buildingEntities[i];
-        }
-
+        List<Entity> observed = new(hub.Observations.Buildings);
         for (int i = 0; i < observed.Count; i++)
         {
-            BuildingRuntimeId id = observed[i];
-            if (!entities.TryGetValue(id, out Entity entity))
+            Entity id = observed[i];
+            if (!EntityManager.Exists(id) || !EntityManager.HasComponent<GridPlacement>(id) ||
+                !EntityManager.HasComponent<BuildingIdentity>(id) ||
+                (!EntityManager.HasComponent<StorageState>(id) && !EntityManager.HasComponent<ItemProcessState>(id)))
             {
                 hub.Publish(id, new BuildingSnapshot
                 {
-                    RuntimeId = id,
+                    Building = id,
                     IsAvailable = false
                 });
                 buildingCache.Remove(id);
                 continue;
             }
 
-            ExportBuilding(hub, id, entity);
+            ExportBuilding(hub, id);
         }
     }
 
-    private void ExportBuilding(UiDataHub hub, BuildingRuntimeId id, Entity entity)
+    private void ExportBuilding(UiDataHub hub, Entity id)
     {
+        Entity entity = id;
         BuildingIdentity identity = EntityManager.GetComponentData<BuildingIdentity>(entity);
         GridPlacement placement = EntityManager.GetComponentData<GridPlacement>(entity);
         BuildingSnapshot snapshot = new()
         {
-            RuntimeId = id,
+            Building = id,
             BuildingDefinitionId = identity.BuildingDefinition,
             Kind = placement.Kind,
             GridCell = placement.AnchorCell,

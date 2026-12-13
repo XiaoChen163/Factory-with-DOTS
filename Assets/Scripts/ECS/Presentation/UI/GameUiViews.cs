@@ -1,3 +1,4 @@
+using Unity.Entities;
 using System;
 using UnityEngine;
 using UnityEngine.UIElements;
@@ -100,7 +101,7 @@ public sealed class BuildingWindowView
     private bool showRecipePicker;
     private bool hasSelectedRecipe;
     private bool recipePending;
-    private BuildingRuntimeId runtimeId;
+    private Entity building;
     public event Action<RecipeId> RecipeSelected;
     public event Action<ItemSlotBinding, PointerDownEvent> SlotPointerDown;
     public bool IsRecipePickerShown => showRecipePicker;
@@ -132,8 +133,8 @@ public sealed class BuildingWindowView
     public void Render(BuildingSnapshot snapshot)
     {
         title.text = catalog?.GetBuildingName(snapshot.BuildingDefinitionId) ?? "建筑";
-        bool buildingChanged = !runtimeId.Equals(snapshot.RuntimeId);
-        runtimeId = snapshot.RuntimeId;
+        bool buildingChanged = !building.Equals(snapshot.Building);
+        building = snapshot.Building;
         if (buildingChanged)
         {
             showRecipePicker = false;
@@ -142,21 +143,21 @@ public sealed class BuildingWindowView
         storage.SetEndpointFactory(slot => new ItemEndpoint
         {
             OwnerKind = ItemOwnerKind.Storage,
-            OwnerRuntimeId = runtimeId.Value,
+            Owner = building,
             Domain = ItemSlotDomain.Inventory,
             SlotIndex = slot.SlotIndex
         });
         inputs.SetEndpointFactory(slot => new ItemEndpoint
         {
             OwnerKind = ItemOwnerKind.Processor,
-            OwnerRuntimeId = runtimeId.Value,
+            Owner = building,
             Domain = ItemSlotDomain.ProcessorInput,
             SlotIndex = slot.SlotIndex
         });
         outputs.SetEndpointFactory(slot => new ItemEndpoint
         {
             OwnerKind = ItemOwnerKind.Processor,
-            OwnerRuntimeId = runtimeId.Value,
+            Owner = building,
             Domain = ItemSlotDomain.ProcessorOutput,
             SlotIndex = slot.SlotIndex
         });

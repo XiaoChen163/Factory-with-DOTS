@@ -41,8 +41,6 @@ public partial struct RecipeSelectionCommandSystem : ISystem
             buffer.Clear();
         }
         pending.Sort();
-        using NativeArray<Entity> processors =
-            processorQuery.ToEntityArray(Allocator.Temp);
         BlobAssetReference<FactoryDatabaseBlob> databaseReference =
             SystemAPI.GetSingleton<FactoryDatabase>().Value;
         ref FactoryDatabaseBlob database = ref databaseReference.Value;
@@ -51,104 +49,98 @@ public partial struct RecipeSelectionCommandSystem : ISystem
         {
             CommandEnvelope envelope = pending[i];
             RecipeSelectionCommand command = envelope.Command;
-            RecipeSelectionFailureReason failure =
-                RecipeSelectionFailureReason.BuildingNotFound;
-            bool success = false;
-            for (int p = 0; p < processors.Length; p++)
-            {
-                Entity processorEntity = processors[p];
-                GridPlacement placement = state.EntityManager.GetComponentData<
-                    GridPlacement>(processorEntity);
-                if (!placement.AnchorCell.Equals(command.BuildingCell))
-                    continue;
-
-                ItemProcessor processor = state.EntityManager.GetComponentData<
-                    ItemProcessor>(processorEntity);
-                FactoryRecipeRangeBlob range =
-                    FactoryDatabaseUtility.GetRecipeRange(
-                        ref database,
-                        processor.MachineType);
-                int selectedIndex = -1;
-                for (int recipeIndex = 0; recipeIndex < range.Count; recipeIndex++)
-                {
-                    FactoryRecipeBlob recipe =
-                        database.Recipes[range.Start + recipeIndex];
-                    if (recipe.Id == command.Recipe)
-                    {
-                        selectedIndex = recipeIndex;
-                        break;
-                    }
-                }
-
-                if (selectedIndex < 0)
-                {
-                    failure = IsKnownRecipe(ref database, command.Recipe)
-                        ? RecipeSelectionFailureReason.MachineTypeMismatch
-                        : RecipeSelectionFailureReason.RecipeNotFound;
-                    break;
-                }
-
-                ItemProcessState process = state.EntityManager.GetComponentData<
-                    ItemProcessState>(processorEntity);
-                DynamicBuffer<ProcessorItemSlot> slots =
-                    state.EntityManager.GetBuffer<ProcessorItemSlot>(processorEntity);
-                bool isPlayer = state.EntityManager.HasComponent<PlayerIdentity>(
-                    envelope.Owner);
-                if (isPlayer &&
-                    state.EntityManager.HasComponent<PlayerInventory>(envelope.Owner) &&
-                    state.EntityManager.HasBuffer<InventorySlot>(envelope.Owner))
-                {
-                    PlayerInventory inventory = state.EntityManager.GetComponentData<
-                        PlayerInventory>(envelope.Owner);
-                    DynamicBuffer<InventorySlot> inventorySlots =
-                        state.EntityManager.GetBuffer<InventorySlot>(envelope.Owner);
-                    success = ItemProcessUtility.TryChangeRecipe(
-                        selectedIndex,
-                        range,
-                        ref database,
-                        slots,
-                        ref process,
-                        inventorySlots,
-                        ref inventory);
-                    if (success)
-                    {
-                        state.EntityManager.SetComponentData(
-                            envelope.Owner,
-                            inventory);
-                    }
-                }
-                else if (!isPlayer)
-                {
-                    success = ItemProcessUtility.TryChangeRecipeWithoutPlayer(
-                        selectedIndex,
-                        range,
-                        ref database,
-                        slots,
-                        ref process);
-                }
-                if (success)
-                {
-                    state.EntityManager.SetComponentData(processorEntity, process);
-                    ClearPorts(state.EntityManager, processorEntity);
-                    failure = RecipeSelectionFailureReason.None;
-                }
-                else
-                {
-                    failure = RecipeSelectionFailureReason.RecipeBusy;
-                }
-                break;
-            }
-
+            RecipeSelectionFailureReason failure = Apply(ref state, ref database, envelope);
             state.EntityManager.GetBuffer<RecipeSelectionResult>(envelope.Owner).Add(
                 new RecipeSelectionResult
             {
                 Header = command.Header,
-                BuildingCell = command.BuildingCell,
+                Building = command.Building,
                 Recipe = command.Recipe,
-                Success = success ? (byte)1 : (byte)0,
+                Success = failure == RecipeSelectionFailureReason.None ? (byte)1 : (byte)0,
                 FailureReason = failure
             });
         }
+    }
+
+    private RecipeSelectionFailureReason Apply(ref SystemState state, ref FactoryDatabaseBlob database,
+        in CommandEnvelope envelope)
+    {
+        RecipeSelectionCommand command = envelope.Command;
+        Entity processorEntity = command.Building;
+        if (!state.EntityManager.Exists(processorEntity) || !processorQuery.Matches(processorEntity))
+            return RecipeSelectionFailureReason.BuildingNotFound;
+
+        bool success = false;
+        ItemProcessor processor = state.EntityManager.GetComponentData<
+            ItemProcessor>(processorEntity);
+        FactoryRecipeRangeBlob range =
+            FactoryDatabaseUtility.GetRecipeRange(
+                ref database,
+                processor.MachineType);
+        int selectedIndex = -1;
+        for (int recipeIndex = 0; recipeIndex < range.Count; recipeIndex++)
+        {
+            FactoryRecipeBlob recipe =
+                database.Recipes[range.Start + recipeIndex];
+            if (recipe.Id == command.Recipe)
+            {
+                selectedIndex = recipeIndex;
+                break;
+            }
+        }
+
+        if (selectedIndex < 0)
+        {
+            return IsKnownRecipe(ref database, command.Recipe)
+                ? RecipeSelectionFailureReason.MachineTypeMismatch
+                : RecipeSelectionFailureReason.RecipeNotFound;
+        }
+
+        ItemProcessState process = state.EntityManager.GetComponentData<
+            ItemProcessState>(processorEntity);
+        DynamicBuffer<ProcessorItemSlot> slots =
+            state.EntityManager.GetBuffer<ProcessorItemSlot>(processorEntity);
+        bool isPlayer = state.EntityManager.HasComponent<PlayerTag>(
+            envelope.Owner);
+        if (isPlayer &&
+            state.EntityManager.HasComponent<PlayerInventory>(envelope.Owner) &&
+            state.EntityManager.HasBuffer<InventorySlot>(envelope.Owner))
+        {
+            PlayerInventory inventory = state.EntityManager.GetComponentData<
+                PlayerInventory>(envelope.Owner);
+            DynamicBuffer<InventorySlot> inventorySlots =
+                state.EntityManager.GetBuffer<InventorySlot>(envelope.Owner);
+            success = ItemProcessUtility.TryChangeRecipe(
+                selectedIndex,
+                range,
+                ref database,
+                slots,
+                ref process,
+                inventorySlots,
+                ref inventory);
+            if (success)
+            {
+                state.EntityManager.SetComponentData(
+                    envelope.Owner,
+                    inventory);
+            }
+        }
+        else if (!isPlayer)
+        {
+            success = ItemProcessUtility.TryChangeRecipeWithoutPlayer(
+                selectedIndex,
+                range,
+                ref database,
+                slots,
+                ref process);
+        }
+        if (success)
+        {
+            state.EntityManager.SetComponentData(processorEntity, process);
+            ClearPorts(state.EntityManager, processorEntity);
+            return RecipeSelectionFailureReason.None;
+        }
+        return RecipeSelectionFailureReason.RecipeBusy;
     }
 
     private static void ClearPorts(EntityManager manager, Entity entity)
@@ -172,8 +164,8 @@ public partial struct RecipeSelectionCommandSystem : ISystem
         public RecipeSelectionCommand Command { get; }
         public int CompareTo(CommandEnvelope other)
         {
-            int player = Command.Header.Player.Value.CompareTo(
-                other.Command.Header.Player.Value);
+            int player = Command.Header.Player.CompareTo(
+                other.Command.Header.Player);
             return player != 0 ? player : Command.Header.ClientSequence.CompareTo(
                 other.Command.Header.ClientSequence);
         }

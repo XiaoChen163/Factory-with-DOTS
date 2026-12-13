@@ -423,7 +423,7 @@ public sealed class FactoryPerformanceScenarioBootstrap : MonoBehaviour
                     processorQuery,
                     storageQuery);
                 Fail("Performance recipe selection failed at " +
-                     recipeResults[i].BuildingCell + ": " +
+                     recipeResults[i].Building + ": " +
                      recipeResults[i].FailureReason + ".");
                 yield break;
             }
@@ -540,6 +540,7 @@ public sealed class FactoryPerformanceScenarioBootstrap : MonoBehaviour
             databaseQuery.GetSingleton<FactoryDatabase>().Value;
         databaseQuery.Dispose();
         ref FactoryDatabaseBlob database = ref databaseReference.Value;
+        var occupancy = entityManager.World.GetExistingSystemManaged<GridOccupancyIndexSystem>();
         DynamicBuffer<RecipeSelectionCommand> commands =
             entityManager.GetBuffer<RecipeSelectionCommand>(commandEntity);
         for (int i = 0; i < definition.Placements.Length; i++)
@@ -570,16 +571,21 @@ public sealed class FactoryPerformanceScenarioBootstrap : MonoBehaviour
                 return false;
             }
 
+            if (occupancy == null || !occupancy.TryGetOccupant(placement.Cell, out Entity building))
+            {
+                failure = "No processor at " + placement.Cell;
+                commands.Clear();
+                return false;
+            }
             commandCount++;
             commands.Add(new RecipeSelectionCommand
             {
                 Header = new PlayerCommandHeader
                 {
-                    Player = new PlayerId { Value = 1 },
                     RequestId = (ulong)(100000 + i),
                     ClientSequence = (ulong)commandCount
                 },
-                BuildingCell = placement.Cell,
+                Building = building,
                 Recipe = recipeId
             });
         }

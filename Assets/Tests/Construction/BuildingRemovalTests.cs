@@ -128,11 +128,10 @@ namespace Factory.Tests
                     catalog,
                     new FactoryDatabase { Value = database });
 
-                PlayerId playerId = new PlayerId { Value = 7 };
                 Entity player = EntityManager.CreateEntity();
                 EntityManager.AddComponentData(
                     player,
-                    new PlayerIdentity { Value = playerId });
+                    new PlayerTag());
                 EntityManager.AddComponentData(
                     player,
                     new PlayerInventory { SlotCount = 2 });
@@ -156,7 +155,7 @@ namespace Factory.Tests
                 EntityManager.GetBuffer<GridBuildCommand>(grid).Add(
                     new GridBuildCommand
                     {
-                        Player = playerId,
+                        Player = player,
                         Type = GridBuildCommandType.RemoveBeltLine,
                         StartCell = new GridCell(2, 0, 2)
                     });
@@ -197,11 +196,10 @@ namespace Factory.Tests
                     catalog,
                     new FactoryDatabase { Value = database });
 
-                PlayerId playerId = new PlayerId { Value = 8 };
                 Entity player = EntityManager.CreateEntity();
                 EntityManager.AddComponentData(
                     player,
-                    new PlayerIdentity { Value = playerId });
+                    new PlayerTag());
                 EntityManager.AddComponentData(
                     player,
                     new PlayerInventory { SlotCount = 1 });
@@ -232,7 +230,7 @@ namespace Factory.Tests
                 EntityManager.GetBuffer<GridBuildCommand>(grid).Add(
                     new GridBuildCommand
                     {
-                        Player = playerId,
+                        Player = player,
                         Type = GridBuildCommandType.Remove,
                         StartCell = new GridCell(4, 0, 4)
                     });

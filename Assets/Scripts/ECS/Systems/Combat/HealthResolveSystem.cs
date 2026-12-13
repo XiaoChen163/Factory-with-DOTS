@@ -36,7 +36,6 @@ public partial class HealthResolveSystem : SystemBase
     private readonly Queue<HealthEvent> events = new();
     private readonly Dictionary<RequestKey, ulong> seen = new();
     private readonly Queue<(RequestKey key, ulong tick)> history = new();
-    private ulong nextIdentity = 1;
     private ulong nextTransition = 1;
     private ulong nextEvent = 1;
     private int reservedEvents;
@@ -59,19 +58,19 @@ public partial class HealthResolveSystem : SystemBase
     }
 
     /// <summary>Main-thread lifecycle entry for a new entity, never for reviving an existing life.</summary>
-    public VitalIdentity InitializeTarget(Entity target, int maximum, ZeroHealthOutcome outcome,
+    public LifeGeneration InitializeTarget(Entity target, int maximum, ZeroHealthOutcome outcome,
         uint faction = 0)
     {
         RequireAlive();
         if (!EntityManager.Exists(target) || maximum < 1 ||
             !Enum.IsDefined(typeof(ZeroHealthOutcome), outcome) ||
-            EntityManager.HasComponent<Health>(target) || EntityManager.HasComponent<VitalIdentity>(target) ||
+            EntityManager.HasComponent<Health>(target) || EntityManager.HasComponent<LifeGeneration>(target) ||
             EntityManager.HasComponent<HealthPolicy>(target) || EntityManager.HasComponent<VitalStatus>(target) ||
             EntityManager.HasComponent<PendingVitalTransition>(target))
             throw new ArgumentException("Invalid new health target.");
-        var identity = new VitalIdentity { Value = TakeSequence(ref nextIdentity), LifeGeneration = 1 };
+        var generation = new LifeGeneration { Value = 1 };
         EntityManager.AddComponentData(target, new Health { Current = maximum, Maximum = maximum });
-        EntityManager.AddComponentData(target, identity);
+        EntityManager.AddComponentData(target, generation);
         EntityManager.AddComponentData(target, new HealthPolicy { OnZero = outcome });
         EntityManager.AddComponentData(target, new VitalStatus { Value = VitalState.Active });
         EntityManager.AddComponentData(target, new PendingVitalTransition());
@@ -79,7 +78,7 @@ public partial class HealthResolveSystem : SystemBase
             EntityManager.SetComponentData(target, new CombatFaction { Value = faction });
         else
             EntityManager.AddComponentData(target, new CombatFaction { Value = faction });
-        return identity;
+        return generation;
     }
 
     /// <summary>Fixed simulation main thread: enqueue damage for this tick's batch, other requests for K+1.</summary>
@@ -101,7 +100,7 @@ public partial class HealthResolveSystem : SystemBase
         request.Kind = HealthRequestKind.Damage;
         request.Amount = sourceSnapshot.Amount;
         request.DamageType = sourceSnapshot.Type;
-        request.InstigatorIdentity = sourceSnapshot.InstigatorIdentity;
+        request.Instigator = sourceSnapshot.Instigator;
         request.SourceItemId = sourceSnapshot.SourceItemId;
         request.SourceFactionSnapshot = sourceSnapshot.FactionSnapshot;
         return Submit(request);
@@ -134,7 +133,7 @@ public partial class HealthResolveSystem : SystemBase
         if (!HasLife(target)) return false;
         snapshot = new HealthSnapshot
         {
-            Identity = EntityManager.GetComponentData<VitalIdentity>(target),
+            Generation = EntityManager.GetComponentData<LifeGeneration>(target),
             Health = EntityManager.GetComponentData<Health>(target),
             State = EntityManager.GetComponentData<VitalStatus>(target).Value,
             HasPendingTransition = EntityManager.GetComponentData<PendingVitalTransition>(target).Sequence != 0,
@@ -144,16 +143,16 @@ public partial class HealthResolveSystem : SystemBase
     }
 
     /// <summary>Collider mapping only; callers must still preserve non-damageable hit occlusion.</summary>
-    public bool TryGetDamageTarget(Entity hit, out Entity root, out VitalIdentity identity)
+    public bool TryGetDamageTarget(Entity hit, out Entity root, out LifeGeneration generation)
     {
         RequireAlive();
         root = hit;
-        identity = default;
+        generation = default;
         for (int depth = 0; depth < 16 && EntityManager.Exists(root); depth++)
         {
             if (HasLife(root))
             {
-                identity = EntityManager.GetComponentData<VitalIdentity>(root);
+                generation = EntityManager.GetComponentData<LifeGeneration>(root);
                 return true;
             }
             if (!EntityManager.HasComponent<DamageTargetOwner>(root)) break;
@@ -264,8 +263,7 @@ public partial class HealthResolveSystem : SystemBase
             {
                 HealthRequest request = damageRequests[i];
                 batch[i] = request;
-                // Group by the actual Entity, not the claimed identity: stale or forged identities
-                // must not create concurrent writers to the same component.
+                // All generations of one entity share a single writer.
                 if (!damageGroupIndices.TryGetValue(request.Target, out int groupIndex))
                 {
                     groupIndex = damageGroups.Count;
@@ -300,7 +298,7 @@ public partial class HealthResolveSystem : SystemBase
                 // factory jobs are not globally completed, and Submit never synchronizes jobs.
                 EntityManager.CompleteDependencyBeforeRW<Health>();
                 EntityManager.CompleteDependencyBeforeRW<PendingVitalTransition>();
-                EntityManager.CompleteDependencyBeforeRO<VitalIdentity>();
+                EntityManager.CompleteDependencyBeforeRO<LifeGeneration>();
                 EntityManager.CompleteDependencyBeforeRO<HealthPolicy>();
                 EntityManager.CompleteDependencyBeforeRO<VitalStatus>();
                 EntityManager.CompleteDependencyBeforeRO<CombatFaction>();
@@ -308,7 +306,7 @@ public partial class HealthResolveSystem : SystemBase
                 {
                     Requests = batch, Groups = groups, RequestIndices = indices, Results = results,
                     Healths = GetComponentLookup<Health>(),
-                    Identities = GetComponentLookup<VitalIdentity>(true),
+                    Generations = GetComponentLookup<LifeGeneration>(true),
                     Policies = GetComponentLookup<HealthPolicy>(true),
                     States = GetComponentLookup<VitalStatus>(true),
                     Pending = GetComponentLookup<PendingVitalTransition>(true),
@@ -328,7 +326,7 @@ public partial class HealthResolveSystem : SystemBase
                     if (!result.CausedZero) continue;
                     var pending = new PendingVitalTransition
                     {
-                        Identity = request.TargetIdentity, Outcome = result.Outcome,
+                        Generation = request.TargetGeneration, Outcome = result.Outcome,
                         GeneratedTick = Tick, EffectiveTick = checked(Tick + 1),
                         Sequence = TakeSequence(ref nextTransition)
                     };
@@ -363,7 +361,7 @@ public partial class HealthResolveSystem : SystemBase
             return HealthFailure.InvalidAmount;
         if (!Enum.IsDefined(typeof(HealthRequestKind), request.Kind) ||
             request.SourceStableId == 0 || request.RequestId == 0 ||
-            request.TargetIdentity.Value == 0 || request.TargetIdentity.LifeGeneration == 0 ||
+            request.Target == Entity.Null || request.TargetGeneration.Value == 0 ||
             request.Kind == HealthRequestKind.Damage && request.DamageType != DamageType.Kinetic ||
             request.Kind == HealthRequestKind.Respawn && request.Amount != 0)
             return HealthFailure.InvalidRequest;
@@ -373,7 +371,7 @@ public partial class HealthResolveSystem : SystemBase
     private void Resolve(HealthRequest request)
     {
         reservedEvents -= 2;
-        HealthFailure failure = CheckTarget(request.Target, request.TargetIdentity);
+        HealthFailure failure = CheckTarget(request.Target, request.TargetGeneration);
         if (failure != HealthFailure.None) { PublishResult(request, failure); return; }
         Entity target = request.Target;
         Health health = EntityManager.GetComponentData<Health>(target);
@@ -384,18 +382,18 @@ public partial class HealthResolveSystem : SystemBase
         {
             if (state != VitalState.Dead || pending.Sequence != 0)
             { PublishResult(request, HealthFailure.StateNotAllowed); return; }
-            if (request.TargetIdentity.LifeGeneration == uint.MaxValue)
+            if (request.TargetGeneration.Value == uint.MaxValue)
             { PublishResult(request, HealthFailure.GenerationExhausted); return; }
-            VitalIdentity identity = request.TargetIdentity;
-            identity.LifeGeneration++;
+            LifeGeneration generation = request.TargetGeneration;
+            generation.Value++;
             int previous = health.Current;
             health.Current = health.Maximum;
             EntityManager.SetComponentData(target, health);
-            EntityManager.SetComponentData(target, identity);
+            EntityManager.SetComponentData(target, generation);
             EntityManager.SetComponentData(target, new VitalStatus { Value = VitalState.Active });
             PublishResult(request, HealthFailure.None, previous, health.Current);
             Publish(new HealthEvent { Kind = HealthEventKind.Respawned, Target = target,
-                Identity = identity, GeneratedTick = request.GeneratedTick, EffectiveTick = Tick,
+                Generation = generation, GeneratedTick = request.GeneratedTick, EffectiveTick = Tick,
                 PreviousHealth = previous, CurrentHealth = health.Current, ActualAmount = health.Current - previous });
             return;
         }
@@ -416,7 +414,7 @@ public partial class HealthResolveSystem : SystemBase
             ScheduledTransition entry = transitions[count++];
             reservedEvents--;
             PendingVitalTransition transition = entry.Value;
-            HealthFailure failure = CheckTarget(entry.Target, transition.Identity);
+            HealthFailure failure = CheckTarget(entry.Target, transition.Generation);
             if (failure == HealthFailure.None &&
                 EntityManager.GetComponentData<PendingVitalTransition>(entry.Target).Sequence != transition.Sequence)
                 failure = HealthFailure.IdentityMismatch;
@@ -429,7 +427,7 @@ public partial class HealthResolveSystem : SystemBase
             {
                 Kind = failure != HealthFailure.None ? HealthEventKind.TransitionDiscarded :
                     transition.Outcome == VitalState.Dead ? HealthEventKind.Death : HealthEventKind.Disabled,
-                Target = entry.Target, Identity = transition.Identity, Failure = failure,
+                Target = entry.Target, Generation = transition.Generation, Failure = failure,
                 GeneratedTick = transition.GeneratedTick, EffectiveTick = Tick,
                 TransitionSequence = transition.Sequence
             });
@@ -438,15 +436,15 @@ public partial class HealthResolveSystem : SystemBase
     }
 
     private bool HasLife(Entity target) => EntityManager.Exists(target) &&
-        EntityManager.HasComponent<Health>(target) && EntityManager.HasComponent<VitalIdentity>(target) &&
+        EntityManager.HasComponent<Health>(target) && EntityManager.HasComponent<LifeGeneration>(target) &&
         EntityManager.HasComponent<HealthPolicy>(target) && EntityManager.HasComponent<VitalStatus>(target) &&
         EntityManager.HasComponent<PendingVitalTransition>(target);
 
-    private HealthFailure CheckTarget(Entity target, VitalIdentity expected)
+    private HealthFailure CheckTarget(Entity target, LifeGeneration expected)
     {
         if (!HasLife(target)) return HealthFailure.TargetMissing;
-        VitalIdentity identity = EntityManager.GetComponentData<VitalIdentity>(target);
-        if (identity.Value != expected.Value || identity.LifeGeneration != expected.LifeGeneration)
+        LifeGeneration generation = EntityManager.GetComponentData<LifeGeneration>(target);
+        if (generation.Value != expected.Value)
             return HealthFailure.IdentityMismatch;
         if (!Enum.IsDefined(typeof(ZeroHealthOutcome), EntityManager.GetComponentData<HealthPolicy>(target).OnZero))
             return HealthFailure.InvalidHealth;
@@ -458,7 +456,7 @@ public partial class HealthResolveSystem : SystemBase
 
     private void PublishResult(HealthRequest request, HealthFailure failure, int previous = 0, int current = 0) =>
         Publish(new HealthEvent { Kind = HealthEventKind.RequestResolved, Request = request,
-            Target = request.Target, Identity = request.TargetIdentity, Failure = failure,
+            Target = request.Target, Generation = request.TargetGeneration, Failure = failure,
             GeneratedTick = request.GeneratedTick, EffectiveTick = Tick,
             PreviousHealth = previous, CurrentHealth = current,
             ActualAmount = request.Kind == HealthRequestKind.Damage ? previous - current : current - previous });
@@ -485,8 +483,8 @@ public partial class HealthResolveSystem : SystemBase
         int result = a.ExecuteTick.CompareTo(b.ExecuteTick);
         if (result == 0) result = a.SourceStableId.CompareTo(b.SourceStableId);
         if (result == 0) result = a.RequestId.CompareTo(b.RequestId);
-        if (result == 0) result = a.TargetIdentity.Value.CompareTo(b.TargetIdentity.Value);
-        if (result == 0) result = a.TargetIdentity.LifeGeneration.CompareTo(b.TargetIdentity.LifeGeneration);
+        if (result == 0) result = a.Target.CompareTo(b.Target);
+        if (result == 0) result = a.TargetGeneration.Value.CompareTo(b.TargetGeneration.Value);
         return result;
     }
 
@@ -512,10 +510,16 @@ public partial class HealthResolveSystem : SystemBase
 
     private readonly struct RequestKey : IEquatable<RequestKey>
     {
-        private readonly ulong source, request, target;
+        private readonly ulong source, request;
+        private readonly Entity target;
         private readonly uint generation;
         public RequestKey(HealthRequest value)
-        { source = value.SourceStableId; request = value.RequestId; target = value.TargetIdentity.Value; generation = value.TargetIdentity.LifeGeneration; }
+        {
+            source = value.SourceStableId;
+            request = value.RequestId;
+            target = value.Target;
+            generation = value.TargetGeneration.Value;
+        }
         public bool Equals(RequestKey other) => source == other.source && request == other.request &&
             target == other.target && generation == other.generation;
         public override bool Equals(object obj) => obj is RequestKey other && Equals(other);

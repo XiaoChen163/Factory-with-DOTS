@@ -31,7 +31,7 @@ internal struct DamageResolveJob : IJobParallelFor
     [NativeDisableParallelForRestriction] public NativeArray<DamageResolveResult> Results;
     // The grouping guarantees that two invocations never write the same live Entity.
     [NativeDisableParallelForRestriction] public ComponentLookup<Health> Healths;
-    [ReadOnly] public ComponentLookup<VitalIdentity> Identities;
+    [ReadOnly] public ComponentLookup<LifeGeneration> Generations;
     [ReadOnly] public ComponentLookup<HealthPolicy> Policies;
     [ReadOnly] public ComponentLookup<VitalStatus> States;
     [ReadOnly] public ComponentLookup<PendingVitalTransition> Pending;
@@ -42,10 +42,10 @@ internal struct DamageResolveJob : IJobParallelFor
     {
         DamageTargetGroup group = Groups[groupIndex];
         Entity target = group.Target;
-        bool hasLife = Healths.HasComponent(target) && Identities.HasComponent(target) &&
+        bool hasLife = Healths.HasComponent(target) && Generations.HasComponent(target) &&
             Policies.HasComponent(target) && States.HasComponent(target) && Pending.HasComponent(target);
         Health health = hasLife ? Healths[target] : default;
-        VitalIdentity identity = hasLife ? Identities[target] : default;
+        LifeGeneration generation = hasLife ? Generations[target] : default;
         HealthPolicy policy = hasLife ? Policies[target] : default;
         bool locked = hasLife && (States[target].Value != VitalState.Active || Pending[target].Sequence != 0);
         uint faction = Factions.HasComponent(target) ? Factions[target].Value : 0;
@@ -57,8 +57,7 @@ internal struct DamageResolveJob : IJobParallelFor
             HealthRequest request = Requests[requestIndex];
             DamageResolveResult result = default;
             if (!hasLife) result.Failure = HealthFailure.TargetMissing;
-            else if (identity.Value != request.TargetIdentity.Value ||
-                     identity.LifeGeneration != request.TargetIdentity.LifeGeneration)
+            else if (generation.Value != request.TargetGeneration.Value)
                 result.Failure = HealthFailure.IdentityMismatch;
             else if ((policy.OnZero != ZeroHealthOutcome.Death && policy.OnZero != ZeroHealthOutcome.Disable) ||
                      health.Maximum < 1 || health.Current < 0 || health.Current > health.Maximum)

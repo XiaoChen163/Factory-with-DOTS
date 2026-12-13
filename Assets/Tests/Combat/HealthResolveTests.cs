@@ -11,7 +11,7 @@ namespace Factory.Tests
     {
         private HealthResolveSystem resolver;
         private Entity target;
-        private VitalIdentity identity;
+        private LifeGeneration generation;
         private ulong sequence;
 
         [SetUp]
@@ -19,14 +19,14 @@ namespace Factory.Tests
         {
             resolver = GetOrCreateManagedSystem<HealthResolveSystem>();
             target = EntityManager.CreateEntity();
-            identity = resolver.InitializeTarget(target, 10, ZeroHealthOutcome.Death);
+            generation = resolver.InitializeTarget(target, 10, ZeroHealthOutcome.Death);
             sequence = 1;
         }
 
         private HealthRequest Request(int amount, HealthRequestKind kind = HealthRequestKind.Damage,
             ulong source = 1) => new()
         {
-            Target = target, TargetIdentity = identity, Amount = amount, Kind = kind,
+            Target = target, TargetGeneration = generation, Amount = amount, Kind = kind,
             SourceStableId = source, RequestId = sequence++
         };
 
@@ -137,20 +137,21 @@ namespace Factory.Tests
         public void ParallelTargetsPreservePerEntityOrderLifeValidationAndOneOutcome()
         {
             Entity building = EntityManager.CreateEntity();
-            VitalIdentity buildingLife = resolver.InitializeTarget(building, 10, ZeroHealthOutcome.Disable);
+            LifeGeneration buildingLife = resolver.InitializeTarget(building, 10, ZeroHealthOutcome.Disable);
             Entity robot = EntityManager.CreateEntity();
-            VitalIdentity robotLife = resolver.InitializeTarget(robot, 30, ZeroHealthOutcome.Death);
+            LifeGeneration robotLife = resolver.InitializeTarget(robot, 30, ZeroHealthOutcome.Death);
             var lastHit = Request(4, source: 2);
             resolver.Submit(lastHit);
             resolver.Submit(Request(6, source: 1));
             var buildingHit = Request(12, source: 3);
-            buildingHit.Target = building; buildingHit.TargetIdentity = buildingLife;
+            buildingHit.Target = building; buildingHit.TargetGeneration = buildingLife;
             resolver.Submit(buildingHit);
             var robotHit = Request(5, source: 1);
-            robotHit.Target = robot; robotHit.TargetIdentity = robotLife;
+            robotHit.Target = robot; robotHit.TargetGeneration = robotLife;
             QueueJob(robotHit);
-            // Same actual Entity, different claimed identity: still one writer group.
-            var stale = Request(int.MaxValue, source: 1); stale.TargetIdentity = buildingLife;
+            // An expired generation must share the same writer group.
+            var stale = Request(int.MaxValue, source: 1);
+            stale.TargetGeneration.Value++;
             resolver.Submit(stale);
             Assert.That(resolver.Submit(lastHit), Is.EqualTo(HealthFailure.Duplicate));
             Assert.That(Snapshot().Health.Current, Is.EqualTo(10));
@@ -189,14 +190,14 @@ namespace Factory.Tests
         public void ReciprocalLethalHitsDoNotCancelTheOtherUnitsAlreadyAcceptedAttack()
         {
             Entity opponent = EntityManager.CreateEntity();
-            VitalIdentity opponentLife = resolver.InitializeTarget(opponent, 10, ZeroHealthOutcome.Death);
-            var incoming = Request(10, source: opponentLife.Value);
+            LifeGeneration opponentLife = resolver.InitializeTarget(opponent, 10, ZeroHealthOutcome.Death);
+            var incoming = Request(10, source: 2);
             incoming.SourceEntity = opponent;
-            incoming.InstigatorIdentity = opponentLife.Value;
+            incoming.Instigator = opponent;
             resolver.Submit(incoming);
-            var outgoing = Request(10, source: identity.Value);
-            outgoing.Target = opponent; outgoing.TargetIdentity = opponentLife;
-            outgoing.SourceEntity = target; outgoing.InstigatorIdentity = identity.Value;
+            var outgoing = Request(10, source: 1);
+            outgoing.Target = opponent; outgoing.TargetGeneration = opponentLife;
+            outgoing.SourceEntity = target; outgoing.Instigator = target;
             QueueJob(outgoing);
             Batch();
             Assert.That(Snapshot().Health.Current, Is.Zero);
@@ -273,7 +274,7 @@ namespace Factory.Tests
             Assert.That(resolver.Submit(request), Is.EqualTo(HealthFailure.Duplicate));
             Entity second = EntityManager.CreateEntity();
             request.Target = second;
-            request.TargetIdentity = resolver.InitializeTarget(second, 10, ZeroHealthOutcome.Death);
+            request.TargetGeneration = resolver.InitializeTarget(second, 10, ZeroHealthOutcome.Death);
             Assert.That(resolver.Submit(request), Is.EqualTo(HealthFailure.None));
             Batch(); Tick();
             Assert.That(Snapshot().Health.Current, Is.EqualTo(8));
@@ -331,10 +332,12 @@ namespace Factory.Tests
             Assert.That(resolver.SubmitDamage(Request(5), new DamageSource()), Is.EqualTo(HealthFailure.NoEffect));
             Assert.That(resolver.SubmitDamage(Request(5), new DamageSource { Amount = -1 }), Is.EqualTo(HealthFailure.InvalidAmount));
             Assert.That(resolver.PendingRequestCount, Is.Zero);
-            Assert.That(resolver.SubmitDamage(Request(0), new DamageSource { Amount = 3, InstigatorIdentity = 99 }), Is.EqualTo(HealthFailure.None));
+            Entity instigator = EntityManager.CreateEntity();
+            Assert.That(resolver.SubmitDamage(Request(0), new DamageSource { Amount = 3, Instigator = instigator }), Is.EqualTo(HealthFailure.None));
+            EntityManager.DestroyEntity(instigator);
             Batch(); Tick();
             var result = Drain().Single();
-            Assert.That(result.Request.InstigatorIdentity, Is.EqualTo(99));
+            Assert.That(result.Request.Instigator, Is.EqualTo(instigator));
             Assert.That(Snapshot().Health.Current, Is.EqualTo(7));
         }
 
@@ -342,8 +345,8 @@ namespace Factory.Tests
         public void TargetLifeChangeBeforeJobPlaybackRejectsOldRequestAndDestroyedTransition()
         {
             QueueJob(Request(4));
-            identity.LifeGeneration++;
-            EntityManager.SetComponentData(target, identity);
+            generation.Value++;
+            EntityManager.SetComponentData(target, generation);
             resolver.FlushInbox();
             Assert.That(Drain().Single().Failure, Is.EqualTo(HealthFailure.IdentityMismatch));
             resolver.Submit(Request(10)); Batch(); Drain();
@@ -391,7 +394,7 @@ namespace Factory.Tests
             Tick();
             Assert.That(Snapshot().State, Is.EqualTo(VitalState.Active));
             Assert.That(Snapshot().Health.Current, Is.EqualTo(10));
-            Assert.That(Snapshot().Identity.LifeGeneration, Is.EqualTo(2));
+            Assert.That(Snapshot().Generation.Value, Is.EqualTo(2));
             resolver.Submit(Request(4)); Batch();
             Assert.That(Drain().Last().Failure, Is.EqualTo(HealthFailure.IdentityMismatch));
         }

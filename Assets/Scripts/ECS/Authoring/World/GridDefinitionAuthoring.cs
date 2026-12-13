@@ -60,10 +60,6 @@ public sealed class GridDefinitionAuthoring : MonoBehaviour
             AddComponent(entity, new BuildingOccupancyRevision { Value = 1 });
             AddComponent(entity, new TransportTopologyRevision { Value = 1 });
             AddComponent(entity, new TransportVisualRevision { Value = 1 });
-            AddComponent(entity, new BuildingRuntimeIdAllocator
-            {
-                NextValue = 0x8000000000000000UL
-            });
             AddBuffer<GridBuildCommand>(entity);
             AddBuffer<PlayerGridCommandPending>(entity);
             AddComponent(entity, new PlayerGridCommandAdapterState

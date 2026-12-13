@@ -10,20 +10,20 @@ public interface IUiDataSource<TKey, TSnapshot>
 
 public sealed class UiObservationRegistry
 {
-    private readonly Dictionary<PlayerId, int> players = new();
-    private readonly Dictionary<BuildingRuntimeId, int> buildings = new();
+    private readonly Dictionary<Entity, int> players = new();
+    private readonly Dictionary<Entity, int> buildings = new();
     private int buildCatalogObservers;
 
-    public IEnumerable<PlayerId> Players => players.Keys;
-    public IEnumerable<BuildingRuntimeId> Buildings => buildings.Keys;
+    public IEnumerable<Entity> Players => players.Keys;
+    public IEnumerable<Entity> Buildings => buildings.Keys;
     public bool ObserveBuildCatalog => buildCatalogObservers > 0;
     public int PlayerCount => players.Count;
     public int BuildingCount => buildings.Count;
 
-    internal void AddPlayer(PlayerId id) => Add(players, id);
-    internal void RemovePlayer(PlayerId id) => Remove(players, id);
-    internal void AddBuilding(BuildingRuntimeId id) => Add(buildings, id);
-    internal void RemoveBuilding(BuildingRuntimeId id) => Remove(buildings, id);
+    internal void AddPlayer(Entity id) => Add(players, id);
+    internal void RemovePlayer(Entity id) => Remove(players, id);
+    internal void AddBuilding(Entity id) => Add(buildings, id);
+    internal void RemoveBuilding(Entity id) => Remove(buildings, id);
     internal void AddBuildCatalog() => buildCatalogObservers++;
     internal void RemoveBuildCatalog() =>
         buildCatalogObservers = Math.Max(0, buildCatalogObservers - 1);
@@ -47,16 +47,16 @@ public sealed class UiObservationRegistry
 
 public sealed class UiDataHub
 {
-    private readonly UiDataSource<PlayerId, InventorySnapshot> inventories;
-    private readonly UiDataSource<BuildingRuntimeId, BuildingSnapshot> buildings;
+    private readonly UiDataSource<Entity, InventorySnapshot> inventories;
+    private readonly UiDataSource<Entity, BuildingSnapshot> buildings;
     private readonly UiDataSource<byte, BuildCatalogSnapshot> buildCatalog;
 
     public UiDataHub()
     {
         Observations = new UiObservationRegistry();
-        inventories = new UiDataSource<PlayerId, InventorySnapshot>(
+        inventories = new UiDataSource<Entity, InventorySnapshot>(
             Observations.AddPlayer, Observations.RemovePlayer);
-        buildings = new UiDataSource<BuildingRuntimeId, BuildingSnapshot>(
+        buildings = new UiDataSource<Entity, BuildingSnapshot>(
             Observations.AddBuilding, Observations.RemoveBuilding);
         buildCatalog = new UiDataSource<byte, BuildCatalogSnapshot>(
             _ => Observations.AddBuildCatalog(),
@@ -64,13 +64,13 @@ public sealed class UiDataHub
     }
 
     public UiObservationRegistry Observations { get; }
-    public IUiDataSource<PlayerId, InventorySnapshot> Inventories => inventories;
-    public IUiDataSource<BuildingRuntimeId, BuildingSnapshot> Buildings => buildings;
+    public IUiDataSource<Entity, InventorySnapshot> Inventories => inventories;
+    public IUiDataSource<Entity, BuildingSnapshot> Buildings => buildings;
     public IUiDataSource<byte, BuildCatalogSnapshot> BuildCatalog => buildCatalog;
 
-    public void Publish(PlayerId key, InventorySnapshot value) =>
+    public void Publish(Entity key, InventorySnapshot value) =>
         inventories.Publish(key, value);
-    public void Publish(BuildingRuntimeId key, BuildingSnapshot value) =>
+    public void Publish(Entity key, BuildingSnapshot value) =>
         buildings.Publish(key, value);
     public void PublishBuildCatalog(BuildCatalogSnapshot value) =>
         buildCatalog.Publish(0, value);

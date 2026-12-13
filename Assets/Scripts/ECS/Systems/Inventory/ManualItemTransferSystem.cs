@@ -8,15 +8,12 @@ using System;
 public partial struct ManualItemTransferSystem : ISystem
 {
     private EntityQuery commandQuery;
-    private EntityQuery ownerQuery;
 
     public void OnCreate(ref SystemState state)
     {
         commandQuery = state.GetEntityQuery(
             ComponentType.ReadWrite<MoveItemPlayerCommand>(),
             ComponentType.ReadWrite<MoveItemPlayerResult>());
-        ownerQuery = state.GetEntityQuery(
-            ComponentType.ReadOnly<ItemContainerIdentity>());
         state.RequireForUpdate(commandQuery);
         state.RequireForUpdate<FactoryDatabase>();
     }
@@ -37,7 +34,6 @@ public partial struct ManualItemTransferSystem : ISystem
             buffer.Clear();
         }
         pending.Sort();
-        using NativeArray<Entity> owners = ownerQuery.ToEntityArray(Allocator.Temp);
         BlobAssetReference<FactoryDatabaseBlob> databaseReference =
             SystemAPI.GetSingleton<FactoryDatabase>().Value;
         ref FactoryDatabaseBlob database = ref databaseReference.Value;
@@ -49,7 +45,7 @@ public partial struct ManualItemTransferSystem : ISystem
             MoveItemFailureReason failure = TryMove(
                 ref state,
                 ref database,
-                owners,
+                envelope.Owner,
                 command);
             state.EntityManager.GetBuffer<MoveItemPlayerResult>(envelope.Owner).Add(
                 new MoveItemPlayerResult
@@ -75,8 +71,8 @@ public partial struct ManualItemTransferSystem : ISystem
         public MoveItemPlayerCommand Command { get; }
         public int CompareTo(CommandEnvelope other)
         {
-            int player = Command.Header.Player.Value.CompareTo(
-                other.Command.Header.Player.Value);
+            int player = Command.Header.Player.CompareTo(
+                other.Command.Header.Player);
             return player != 0 ? player : Command.Header.ClientSequence.CompareTo(
                 other.Command.Header.ClientSequence);
         }
@@ -85,19 +81,20 @@ public partial struct ManualItemTransferSystem : ISystem
     private static MoveItemFailureReason TryMove(
         ref SystemState state,
         ref FactoryDatabaseBlob database,
-        in NativeArray<Entity> owners,
+        Entity sender,
         in MoveItemPlayerCommand command)
     {
-        if ((command.Source.OwnerKind == ItemOwnerKind.Player &&
-             command.Source.OwnerRuntimeId != command.Header.Player.Value) ||
+        if (sender != command.Header.Player || !state.EntityManager.HasComponent<PlayerTag>(sender) ||
+            (command.Source.OwnerKind == ItemOwnerKind.Player &&
+             command.Source.Owner != command.Header.Player) ||
             (command.Destination.OwnerKind == ItemOwnerKind.Player &&
-             command.Destination.OwnerRuntimeId != command.Header.Player.Value))
+             command.Destination.Owner != command.Header.Player))
         {
             return MoveItemFailureReason.PlayerNotFound;
         }
         if (command.Amount == 0 ||
-            !TryFindOwner(ref state, owners, command.Source, out Entity source) ||
-            !TryFindOwner(ref state, owners, command.Destination, out Entity destination))
+            !TryGetOwner(ref state, command.Source, out Entity source) ||
+            !TryGetOwner(ref state, command.Destination, out Entity destination))
         {
             return MoveItemFailureReason.OwnerNotFound;
         }
@@ -163,31 +160,22 @@ public partial struct ManualItemTransferSystem : ISystem
         return MoveItemFailureReason.None;
     }
 
-    private static bool TryFindOwner(
-        ref SystemState state,
-        in NativeArray<Entity> owners,
-        in ItemEndpoint endpoint,
-        out Entity result)
+    private static bool TryGetOwner(ref SystemState state, in ItemEndpoint endpoint, out Entity owner)
     {
-        for (int i = 0; i < owners.Length; i++)
+        owner = endpoint.Owner;
+        EntityManager manager = state.EntityManager;
+        if (!manager.Exists(owner))
+            return false;
+        return endpoint.OwnerKind switch
         {
-            ItemContainerIdentity identity = state.EntityManager.GetComponentData<
-                ItemContainerIdentity>(owners[i]);
-            if (identity.RuntimeId == endpoint.OwnerRuntimeId)
-            {
-                bool kindMatches = endpoint.OwnerKind == ItemOwnerKind.Player
-                    ? state.EntityManager.HasComponent<PlayerIdentity>(owners[i])
-                    : endpoint.OwnerKind == ItemOwnerKind.Storage
-                        ? state.EntityManager.HasComponent<StorageState>(owners[i])
-                        : state.EntityManager.HasComponent<ItemProcessState>(owners[i]);
-                if (!kindMatches)
-                    continue;
-                result = owners[i];
-                return true;
-            }
-        }
-        result = Entity.Null;
-        return false;
+            ItemOwnerKind.Player => manager.HasComponent<PlayerTag>(owner) &&
+                manager.HasComponent<PlayerInventory>(owner) && manager.HasBuffer<InventorySlot>(owner),
+            ItemOwnerKind.Storage => manager.HasComponent<StorageState>(owner) &&
+                manager.HasBuffer<InventorySlot>(owner),
+            ItemOwnerKind.Processor => manager.HasComponent<ItemProcessState>(owner) &&
+                manager.HasBuffer<ProcessorItemSlot>(owner),
+            _ => false
+        };
     }
 
     private static bool TryReadSlot(

@@ -1,3 +1,4 @@
+using Unity.Entities;
 using System;
 using Unity.Mathematics;
 
@@ -23,18 +24,6 @@ public enum UiSlotAccess : byte
     Insert,
     Extract,
     InsertAndExtract
-}
-
-[Serializable]
-public readonly struct BuildingRuntimeId : IEquatable<BuildingRuntimeId>
-{
-    public BuildingRuntimeId(ulong value) => Value = value;
-    public ulong Value { get; }
-    public bool IsValid => Value != 0;
-    public bool Equals(BuildingRuntimeId other) => Value == other.Value;
-    public override bool Equals(object obj) =>
-        obj is BuildingRuntimeId other && Equals(other);
-    public override int GetHashCode() => Value.GetHashCode();
 }
 
 public readonly struct ItemSlotSnapshot
@@ -69,18 +58,18 @@ public readonly struct ItemSlotSnapshot
 public sealed class InventorySnapshot
 {
     public InventorySnapshot(
-        PlayerId playerId,
+        Entity player,
         uint revision,
         ItemSlotSnapshot[] slots,
         bool isAvailable = true)
     {
-        PlayerId = playerId;
+        Player = player;
         Revision = revision;
         Slots = slots ?? Array.Empty<ItemSlotSnapshot>();
         IsAvailable = isAvailable;
     }
 
-    public PlayerId PlayerId { get; }
+    public Entity Player { get; }
     public uint Revision { get; }
     public ItemSlotSnapshot[] Slots { get; }
     public bool IsAvailable { get; }
@@ -102,7 +91,7 @@ public sealed class ProcessorSnapshot
 
 public sealed class BuildingSnapshot
 {
-    public BuildingRuntimeId RuntimeId { get; set; }
+    public Entity Building { get; set; }
     public BuildingDefinitionId BuildingDefinitionId { get; set; }
     public BuildingKind Kind { get; set; }
     public uint Revision { get; set; }

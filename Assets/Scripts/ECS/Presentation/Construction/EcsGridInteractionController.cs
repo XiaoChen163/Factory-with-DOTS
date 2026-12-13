@@ -56,7 +56,6 @@ public sealed partial class EcsGridInteractionController : MonoBehaviour
     private Mesh previewRampMesh;
     private Mesh previewCylinderMesh;
     private Mesh previewCubeMesh;
-    [SerializeField] private uint localPlayerId = 1;
     private PlayerCommandBus commandBus;
     private byte quarterTurns;
     private bool beltPathStarted;
@@ -1201,20 +1200,20 @@ public sealed partial class EcsGridInteractionController : MonoBehaviour
     public void SimulatePrimaryClick(GridCell cell) =>
         HandlePrimaryClickAtAnchor(CreateDirectBuildAnchor(cell));
 
-    public bool TryGetHoveredBuilding(out BuildingRuntimeId runtimeId)
+    public bool TryGetHoveredBuilding(out Entity building)
     {
-        runtimeId = default;
+        building = default;
         if (!TryRaycastGrid(out World world, out _, out _, out GridCell cell,
                 out _, out bool isInside, out _, false, false) || !isInside)
             return false;
         if (!TryGetBuilding(world, cell, out Entity entity))
             return false;
         EntityManager manager = world.EntityManager;
-        if (!manager.Exists(entity) || !manager.HasComponent<ItemContainerIdentity>(entity))
+        if (!manager.Exists(entity) || (!manager.HasComponent<StorageState>(entity) &&
+            !manager.HasComponent<ItemProcessState>(entity)))
             return false;
-        runtimeId = new BuildingRuntimeId(
-            manager.GetComponentData<ItemContainerIdentity>(entity).RuntimeId);
-        return runtimeId.IsValid;
+        building = entity;
+        return true;
     }
 
     private void HandlePrimaryClickAtAnchor(ResolvedBuildAnchor buildAnchor)
@@ -2241,7 +2240,8 @@ public sealed partial class EcsGridInteractionController : MonoBehaviour
     {
         if (commandBus == null)
         {
-            commandBus = PlayerCommandRuntimeServices.GetOrCreateBus(world, new PlayerId { Value = localPlayerId });
+            commandBus = PlayerCommandRuntimeServices.GetOrCreateBus(
+                world, PlayerCommandRuntimeServices.GetLocalPlayer(world));
             commandBus.ResultReceived += HandleVerticalBuildResult;
         }
         return commandBus.Submit(new GridBuildPlayerCommand

@@ -136,8 +136,6 @@ public partial class GridBuildCommandSystem : SystemBase
     private EntityQuery gridQuery;
     private EntityQuery catalogQuery;
     private EntityQuery itemPoolQuery;
-    private EntityQuery playerQuery;
-    private BuildingRuntimeIdAllocator runtimeIdAllocator;
     private BatchPlacementState batchPlacements;
 
     public ulong DiagnosticBatchCount { get; private set; }
@@ -162,10 +160,6 @@ public partial class GridBuildCommandSystem : SystemBase
         itemPoolQuery = GetEntityQuery(
             ComponentType.ReadOnly<ItemPool>(),
             ComponentType.ReadOnly<ItemPoolEntry>());
-        playerQuery = GetEntityQuery(
-            ComponentType.ReadOnly<PlayerIdentity>(),
-            ComponentType.ReadWrite<PlayerInventory>(),
-            ComponentType.ReadWrite<InventorySlot>());
         batchPlacements = new BatchPlacementState(this);
     }
 
@@ -180,15 +174,6 @@ public partial class GridBuildCommandSystem : SystemBase
         if (EntityManager.GetBuffer<GridBuildCommand>(gridEntity).IsEmpty)
         {
             return;
-        }
-
-        runtimeIdAllocator = EntityManager.HasComponent<BuildingRuntimeIdAllocator>(
-            gridEntity)
-            ? EntityManager.GetComponentData<BuildingRuntimeIdAllocator>(gridEntity)
-            : CreateRuntimeIdAllocator();
-        if (!EntityManager.HasComponent<BuildingRuntimeIdAllocator>(gridEntity))
-        {
-            EntityManager.AddComponentData(gridEntity, runtimeIdAllocator);
         }
 
         DynamicBuffer<GridBuildCommand> commands =
@@ -252,7 +237,6 @@ public partial class GridBuildCommandSystem : SystemBase
 
         batchPlacements.Begin(occupancySystem);
         BatchPlacementState placements = batchPlacements;
-        Dictionary<PlayerId, Entity> players = BuildPlayerSnapshot();
 
         EntityCommandBuffer ecb =
             new EntityCommandBuffer(Allocator.Temp);
@@ -334,7 +318,7 @@ public partial class GridBuildCommandSystem : SystemBase
                     changesBuildingOccupancy = false;
                     success = TryRemoveRampBelt(
                         command.StartCell,
-                        GetPlayer(command.Player, players),
+                        command.Player,
                         ref database,
                         rampRegistry,
                         dirtyCells,
@@ -381,7 +365,7 @@ public partial class GridBuildCommandSystem : SystemBase
                 case GridBuildCommandType.Remove:
                     success = TryRemove(
                         command.StartCell,
-                        GetPlayer(command.Player, players),
+                        command.Player,
                         ref database,
                         placements,
                         dirtyCells,
@@ -401,7 +385,7 @@ public partial class GridBuildCommandSystem : SystemBase
                         command.PlacementRequestId != 0 &&
                         provisional.PlacementToken.Player == command.Player &&
                         provisional.PlacementToken.RequestId == command.PlacementRequestId)
-                        success = TryRemoveVerticalChain(provisional, GetPlayer(command.Player, players),
+                        success = TryRemoveVerticalChain(provisional, command.Player,
                             ref database, placements, dirtyCells, ref transportChanged, ref ecb,
                             out affectedCount, out failureReason);
                     break;
@@ -409,7 +393,7 @@ public partial class GridBuildCommandSystem : SystemBase
                 case GridBuildCommandType.RemoveBeltLine:
                     success = TryRemoveBeltLine(
                         command.StartCell,
-                        GetPlayer(command.Player, players),
+                        command.Player,
                         ref database,
                         placements,
                         dirtyCells,
@@ -490,7 +474,6 @@ public partial class GridBuildCommandSystem : SystemBase
         results = EntityManager.GetBuffer<GridBuildResult>(gridEntity);
         for (int i = 0; i < stagedResults.Count; i++)
             results.Add(stagedResults[i]);
-        EntityManager.SetComponentData(gridEntity, runtimeIdAllocator);
 
         if (buildingChanged)
         {
@@ -1172,7 +1155,7 @@ public partial class GridBuildCommandSystem : SystemBase
         HashSet<GridCell> dirtyCells,
         ref bool transportChanged,
         ref EntityCommandBuffer ecb,
-        out GridBuildFailureReason failureReason, PlayerId player, ulong placementRequestId)
+        out GridBuildFailureReason failureReason, Entity player, ulong placementRequestId)
     {
         if (!TryCreateStagedRecord(
                 buildingDefinitionId,
@@ -2152,10 +2135,6 @@ public partial class GridBuildCommandSystem : SystemBase
                     SelectedRecipeIndex = -1,
                     Status = ItemProcessStatus.Idle
                 });
-                ecb.AddComponent(instance, new ItemContainerIdentity
-                {
-                    RuntimeId = runtimeIdAllocator.Allocate()
-                });
                 AddItemPortBuffers(instance, ref ecb);
                 break;
             case BuildingKind.Storage:
@@ -2169,31 +2148,9 @@ public partial class GridBuildCommandSystem : SystemBase
                 {
                     storageSlots.Add(default);
                 }
-                ecb.AddComponent(instance, new ItemContainerIdentity
-                {
-                    RuntimeId = runtimeIdAllocator.Allocate()
-                });
                 AddItemPortBuffers(instance, ref ecb);
                 break;
         }
-    }
-
-    private BuildingRuntimeIdAllocator CreateRuntimeIdAllocator()
-    {
-        ulong next = 0x8000000000000000UL;
-        using EntityQuery identities = EntityManager.CreateEntityQuery(
-            ComponentType.ReadOnly<ItemContainerIdentity>());
-        using NativeArray<ItemContainerIdentity> values =
-            identities.ToComponentDataArray<ItemContainerIdentity>(Allocator.Temp);
-        for (int i = 0; i < values.Length; i++)
-        {
-            if (values[i].RuntimeId >= next && values[i].RuntimeId != ulong.MaxValue)
-            {
-                next = values[i].RuntimeId + 1;
-            }
-        }
-
-        return new BuildingRuntimeIdAllocator { NextValue = next };
     }
 
     private static void AddItemPortBuffers(
@@ -2304,6 +2261,7 @@ public partial class GridBuildCommandSystem : SystemBase
     {
         if (player == Entity.Null ||
             !EntityManager.Exists(player) ||
+            !EntityManager.HasComponent<PlayerTag>(player) ||
             !EntityManager.HasComponent<PlayerInventory>(player) ||
             !EntityManager.HasBuffer<InventorySlot>(player))
         {
@@ -2428,25 +2386,6 @@ public partial class GridBuildCommandSystem : SystemBase
             return EntityManager.GetComponentData<Splitter>(building).CurrentItem;
         return Entity.Null;
     }
-
-    private Dictionary<PlayerId, Entity> BuildPlayerSnapshot()
-    {
-        Dictionary<PlayerId, Entity> players = new Dictionary<PlayerId, Entity>();
-        using NativeArray<Entity> entities =
-            playerQuery.ToEntityArray(Allocator.Temp);
-        using NativeArray<PlayerIdentity> identities =
-            playerQuery.ToComponentDataArray<PlayerIdentity>(Allocator.Temp);
-        for (int i = 0; i < entities.Length; i++)
-            players[identities[i].Value] = entities[i];
-        return players;
-    }
-
-    private static Entity GetPlayer(
-        PlayerId playerId,
-        Dictionary<PlayerId, Entity> players) =>
-        playerId.IsValid && players.TryGetValue(playerId, out Entity player)
-            ? player
-            : Entity.Null;
 
     private bool TryReturnToItemPool(
         Entity item,

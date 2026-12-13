@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using Unity.Collections;
 using Unity.Entities;
 
 [UpdateInGroup(typeof(InitializationSystemGroup))]
@@ -30,18 +29,11 @@ public partial class PlayerCommandIngressSystem : SystemBase
         builds.Clear();
         commands.Sort(Envelope.Compare);
 
-        Dictionary<PlayerId, Entity> players = new();
-        EntityQuery query = GetEntityQuery(ComponentType.ReadOnly<PlayerIdentity>());
-        using NativeArray<Entity> entities = query.ToEntityArray(Allocator.Temp);
-        using NativeArray<PlayerIdentity> identities =
-            query.ToComponentDataArray<PlayerIdentity>(Allocator.Temp);
-        for (int i = 0; i < entities.Length; i++)
-            players[identities[i].Value] = entities[i];
-
         for (int i = 0; i < commands.Count; i++)
         {
             Envelope command = commands[i];
-            if (!players.TryGetValue(command.Header.Player, out Entity playerEntity))
+            Entity playerEntity = command.Header.Player;
+            if (!EntityManager.Exists(playerEntity) || !EntityManager.HasComponent<PlayerTag>(playerEntity))
             {
                 Reject(mailbox, command, PlayerCommandFailureReason.PlayerNotFound);
                 continue;
@@ -116,7 +108,7 @@ public partial class PlayerCommandIngressSystem : SystemBase
 
         public static int Compare(Envelope left, Envelope right)
         {
-            int player = left.Header.Player.Value.CompareTo(right.Header.Player.Value);
+            int player = left.Header.Player.CompareTo(right.Header.Player);
             return player != 0
                 ? player
                 : left.Header.ClientSequence.CompareTo(right.Header.ClientSequence);

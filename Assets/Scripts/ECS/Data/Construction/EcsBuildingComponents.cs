@@ -48,7 +48,7 @@ public struct GridBuildCommand : IBufferElementData
 {
     public uint RequestId;
     public ulong PlacementRequestId;
-    public PlayerId Player;
+    public Entity Player;
     public GridBuildCommandType Type;
     public BuildingKind Kind;
     public BuildingDefinitionId BuildingDefinition;
@@ -182,26 +182,5 @@ public static class BuildingPrefabCatalogUtility
             if (prefabs[i].BuildingDefinition == buildingDefinition)
                 return prefabs[i].Prefab;
         return Entity.Null;
-    }
-}
-
-public struct BuildingRuntimeIdAllocator : IComponentData
-{
-    public ulong NextValue;
-
-    public ulong Allocate()
-    {
-        if (NextValue < 0x8000000000000000UL)
-        {
-            NextValue = 0x8000000000000000UL;
-        }
-
-        if (NextValue == ulong.MaxValue)
-        {
-            throw new System.InvalidOperationException(
-                "Building runtime ID space is exhausted.");
-        }
-
-        return NextValue++;
     }
 }

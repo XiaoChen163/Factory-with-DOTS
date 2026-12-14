@@ -58,7 +58,8 @@ public partial class ItemPrefabBakingSystem : SystemBase
                     {
                         var guid = EntityManager.GetComponentData<EntityGuid>(member);
                         // Stable across incremental updates; separate from FBX source GUIDs.
-                        guid.b = ((ulong)(0xFA000000u | source.ItemType.Value) << 32) | guid.Serial;
+                        guid = new EntityGuid(guid.OriginatingEntityId, guid.OriginatingSubEntityId,
+                            0xFA000000u | source.ItemType.Value, guid.Serial);
                         EntityManager.SetComponentData(member, guid);
                     }
                 }

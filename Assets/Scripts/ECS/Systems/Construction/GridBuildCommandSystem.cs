@@ -883,7 +883,7 @@ public partial class GridBuildCommandSystem : SystemBase
         {
             Value = rampCollider
         });
-        EntityManager.AddSharedComponentManaged(entity,
+        EntityManager.AddSharedComponent(entity,
             new PhysicsWorldIndex { Value = 0 });
         DynamicBuffer<LinkedEntityGroup> linked =
             EntityManager.AddBuffer<LinkedEntityGroup>(entity);

@@ -34,7 +34,7 @@ public sealed class EcsCharacterMotor : MonoBehaviour
         manager.SetName(character, "First Person Robot Character");
         manager.AddComponentData(character, LocalTransform.FromPositionRotation(transform.position, transform.rotation));
         manager.AddComponentData(character, new LocalToWorld { Value = float4x4.TRS(transform.position, transform.rotation, new float3(1f)) });
-        manager.AddSharedComponentManaged(character, new PhysicsWorldIndex { Value = 0 });
+        manager.AddSharedComponent(character, new PhysicsWorldIndex { Value = 0 });
         manager.AddComponent<Simulate>(character);
         var properties = AuthoringKinematicCharacterProperties.GetDefault();
         properties.MaxGroundedSlopeAngle = 55f;

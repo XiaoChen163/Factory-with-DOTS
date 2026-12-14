@@ -135,7 +135,7 @@ public partial class SurfaceChunkMeshBuildSystem : SystemBase
             MaterialMeshInfo.FromMaterialMeshIndexRange(0, groups.Count);
         if (reuse)
         {
-            EntityManager.SetSharedComponentManaged(runtime.Entity, renderMeshArray);
+            EntityManager.SetSharedComponent(runtime.Entity, renderMeshArray);
             EntityManager.SetComponentData(runtime.Entity, meshInfo);
             EntityManager.SetComponentData(runtime.Entity, new RenderBounds
             {

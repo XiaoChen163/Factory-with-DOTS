@@ -307,20 +307,15 @@ namespace Factory.Tests
             Entity item =
                 EntityManager.GetComponentData<BeltState>(belt).CurrentItem;
             Assert.That(item, Is.Not.EqualTo(Entity.Null));
-            Assert.That(
-                item.Index,
-                Is.EqualTo(-1),
-                "Item is still a deferred ECB entity before playback.");
+            // Entities 6.7 reserves the ID when recording, before assigning a chunk.
+            Assert.That(EntityManager.Exists(item), Is.False,
+                "The item must not be in the world before ECB playback.");
 
             UpdateSystem(
                 GetOrCreateManagedSystem<TransferCommandBufferSystem>());
             Entity realized =
                 EntityManager.GetComponentData<BeltState>(belt).CurrentItem;
-            Assert.That(realized, Is.Not.EqualTo(Entity.Null));
-            Assert.That(
-                realized.Index,
-                Is.Not.EqualTo(-1),
-                "Item must be a realized entity after ECB playback.");
+            Assert.That(realized, Is.EqualTo(item));
             Assert.That(EntityManager.Exists(realized), Is.True);
             Assert.That(
                 EntityManager.HasComponent<Item>(realized),

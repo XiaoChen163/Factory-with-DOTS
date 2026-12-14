@@ -126,7 +126,7 @@ public partial class FoundationPhysicsChunkSystem : SystemBase
             {
                 Value = float4x4.Translate(origin)
             });
-            EntityManager.AddSharedComponentManaged(entity, new PhysicsWorldIndex { Value = 0 });
+            EntityManager.AddSharedComponent(entity, new PhysicsWorldIndex { Value = 0 });
             EntityManager.AddComponentData(entity, new PhysicsCollider { Value = default });
             EntityManager.AddComponentData(entity, new FoundationColliderOwner());
             physicsChunks[key] = entity;

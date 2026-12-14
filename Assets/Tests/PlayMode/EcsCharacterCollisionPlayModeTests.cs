@@ -41,7 +41,7 @@ namespace Factory.Tests
             entry = manager.CreateEntity();
             manager.AddComponentData(entry, LocalTransform.FromPosition(origin));
             manager.AddComponentData(entry, new LocalToWorld { Value = float4x4.Translate(origin) });
-            manager.AddSharedComponentManaged(entry, new PhysicsWorldIndex { Value = 0 });
+            manager.AddSharedComponent(entry, new PhysicsWorldIndex { Value = 0 });
             manager.AddComponentData(entry, new PhysicsCollider
             {
                 Value = world.GetOrCreateSystemManaged<VerticalBeltColliderCacheSystem>().GetOrCreate(grid, false)

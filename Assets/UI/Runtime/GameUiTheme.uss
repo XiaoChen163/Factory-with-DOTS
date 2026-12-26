@@ -1,4 +1,5 @@
 .game-ui-root {
+    -unity-text-generator: standard;
     position: absolute;
     left: 0;
     right: 0;

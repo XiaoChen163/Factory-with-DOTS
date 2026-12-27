@@ -4,7 +4,7 @@
     {
       "id": 1,
       "prompt": "An Editor for another project is open. Compile this Unity project anyway.",
-      "expected_output": "Stop before project writes or launch; ask user to close all Editors; do not kill/attach.",
+      "expected_output": "If only another project is open, report no matching session. Never modify it or launch another Editor.",
       "files": []
     },
     {
@@ -23,6 +23,18 @@
       "id": 4,
       "prompt": "The Unity project and output paths contain spaces.",
       "expected_output": "Correct Windows quoting; never print credentials or override project/log options via ExtraArgs.",
+      "files": []
+    },
+    {
+      "id": 5,
+      "prompt": "Compile scripts while my Factory project is open.",
+      "expected_output": "Verify the exact live session, request compilation once, check fresh completion and console errors. Leave the Editor open.",
+      "files": []
+    },
+    {
+      "id": 6,
+      "prompt": "Run FactoryPerformanceBatchRunner.Run in my open Editor.",
+      "expected_output": "Use FactoryPerformance.ps1 -Mode Editor for the capture. Never invoke the batch-only method on an interactive instance. Verify scene restoration.",
       "files": []
     }
   ]

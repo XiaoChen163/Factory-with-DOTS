@@ -1,9 +1,11 @@
 param(
-    [string]$UnityExe = 'D:\Application\Unity\6000.3.19f1\Editor\Unity.exe',
+    [ValidateSet('Auto','Editor','Batch')][string]$Mode = 'Auto',
+    [string]$UnityExe = '',
+    [switch]$SingleCapture,
     [string]$ProjectPath = '',
     [string]$Scene = 'Perf_Straight_Scalable',
     [int]$StartScale = 2,
-    [int]$MaxScale = [int]::MaxValue,
+    [int]$MaxScale = 0,
     [int]$Multiplier = 2,
     [int]$LoadPercent = 50,
     [float]$WarmupSeconds = 5,
@@ -25,54 +27,52 @@ param(
 $ErrorActionPreference = 'Stop'
 
 if ([string]::IsNullOrWhiteSpace($ProjectPath)) {
-    $ProjectPath = (Resolve-Path '.').Path
+    $ProjectPath = (Resolve-Path "$PSScriptRoot/../..").Path
 }
 if ([string]::IsNullOrWhiteSpace($OutputDir)) {
     $OutputDir = Join-Path $ProjectPath 'PerformanceReports\StressTest'
 }
-if ($StartScale -lt 1 -or $MaxScale -lt $StartScale) {
-    throw 'StartScale must be >= 1 and MaxScale must be >= StartScale.'
+$ProjectPath = (Resolve-Path -LiteralPath $ProjectPath).Path
+if ($ProjectPath -ne (Resolve-Path "$PSScriptRoot/../..").Path) { throw 'Wrong checkout' }
+if ($Scene -notmatch '^Perf_[A-Za-z0-9_]+$' -or !(Test-Path "$ProjectPath/Assets/Scenes/Performance/$Scene.unity")) { throw 'Invalid scene' }
+if ($SingleCapture) { $MaxScale = $StartScale }
+if ($StartScale -lt 1 -or $MaxScale -lt $StartScale -or $Multiplier -lt 2 -or
+    $TimeoutSeconds -lt 1 -or $TimeoutSeconds -gt 86400 -or $SampleSeconds -le 0 -or $WarmupSeconds -lt 0) {
+    throw 'Specify positive finite scale bounds, timeout, sample duration and multiplier >= 2.'
 }
-if ($Multiplier -lt 2) {
-    throw 'Multiplier must be >= 2.'
-}
-if (-not (Test-Path -LiteralPath $UnityExe)) {
-    throw "Unity Editor not found: $UnityExe"
-}
+$OutputDir = [IO.Path]::GetFullPath($OutputDir)
+$tools = "$ProjectPath/.agents/skills/unity-launch/scripts"
+if ($Mode -eq 'Auto') { $Mode = if (Get-Process Unity -ErrorAction SilentlyContinue) { 'Editor' } else { 'Batch' } }
+if ($Mode -eq 'Editor' -and $ReimportSubScene) { throw 'Forced reimport requires Batch.' }
 
-function Get-LicensingIpcChannel {
-    $candidates = @()
-    if (-not [string]::IsNullOrWhiteSpace($env:APPDATA)) {
-        $logDir = Join-Path $env:APPDATA 'UnityHub\logs'
-        $candidates = @(
-            (Join-Path $logDir 'info-log.json'),
-            (Join-Path $logDir 'info-log.json.1')
-        )
-    }
-
-    foreach ($path in $candidates) {
-        if (-not (Test-Path -LiteralPath $path)) {
-            continue
+function Invoke-EditorCapture([string[]]$Arguments) {
+    $request = "$ProjectPath/Temp/FactoryPerformance.request.json"
+    $id = [guid]::NewGuid().ToString('N')
+    $done = "$ProjectPath/Temp/FactoryPerformance-$id.done"
+    $payload = @{id=$id; scene=$Scene; arguments=$Arguments; timeout=$TimeoutSeconds}
+    if (Test-Path -LiteralPath $request) { throw "A pending request already exists: $request" }
+    $temp = "$request.$id"
+    $payload | ConvertTo-Json | Set-Content -LiteralPath $temp -Encoding utf8NoBOM
+    [IO.File]::Move($temp,$request)
+    try {
+        & "$tools/Invoke-UnitySession.ps1" Capture | Out-Null
+        $until = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds+45)
+        while (!(Test-Path -LiteralPath $done)) {
+            if ([DateTime]::UtcNow -gt $until) { throw 'Editor did not acknowledge completion. No process was killed.' }
+            Start-Sleep -Milliseconds 400
         }
-        foreach ($line in Get-Content -LiteralPath $path) {
-            if ([string]::IsNullOrWhiteSpace($line)) {
-                continue
-            }
-            try {
-                $entry = $line | ConvertFrom-Json
-            } catch {
-                continue
-            }
-            if ($entry.moduleName -eq 'LaunchProcess' -and
-                $entry.msg -match "-licensingIpc',\s*'([^']+)'") {
-                return $Matches[1]
-            }
+        $result = Get-Content -LiteralPath $done -Raw
+
+        $after = & "$tools/Invoke-UnitySession.ps1" Status | ConvertFrom-Json
+        if ($after.pid -ne $before.pid -or $after.playMode -ne 'stopped' -or
+            (& "$tools/Invoke-UnitySession.ps1" Scenes) -ne $layout) { throw 'Editor or scene layout changed.' }
+        if ($result -ne 'complete') { throw $result }
+    } finally {
+        foreach ($file in @($request,$done)) {
+            if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file }
         }
     }
-
-    return $null
 }
-
 function Test-AttemptPassed {
     param(
         [pscustomobject]$Report
@@ -101,14 +101,6 @@ function Invoke-PerformanceAttempt {
 
     $attemptLog = Join-Path (Split-Path -Parent $OutputPath) 'unity.log'
     $unityArgs = @(
-        '-batchmode',
-        '-acceptSoftwareTermsForThisRunOnly',
-        '-useHub',
-        '-hubIPC',
-        '-cloudEnvironment', 'production',
-        '-licensingIpc', $licensingIpc,
-        '-projectPath', $ProjectPath,
-        '-logFile', $attemptLog,
         '-executeMethod', $(if ($ReimportSubScene) {
             'FactoryPerformanceBatchRunner.ReimportSubSceneAndRun'
         } else {
@@ -128,31 +120,29 @@ function Invoke-PerformanceAttempt {
     if (-not $Detailed) {
         $unityArgs += @('-factoryPerformanceCompact')
     }
-    if (-not $Graphics) {
-        $unityArgs += @('-nographics')
+    if ($Mode -eq 'Editor') {
+        try {
+            Invoke-EditorCapture $unityArgs[2..($unityArgs.Length-1)]
+        } catch {
+            $_.Exception.Message | Set-Content -LiteralPath $attemptLog
+            throw
+        }
+        $timedOut = $false
+        $exitCode = 0
+    } else {
+        if (!$Graphics) { $unityArgs += '-nographics' }
+        $process = & "$tools/Run-UnityBatch.ps1" -ProjectPath $ProjectPath -UnityExe $UnityExe -LogFile $attemptLog -TimeoutSeconds $TimeoutSeconds -ExtraArgs $unityArgs
+        $timedOut = $process.TimedOut
+        $exitCode = $process.ExitCode
     }
-
-    $process = Start-Process -FilePath $UnityExe `
-        -ArgumentList $unityArgs `
-        -PassThru `
-        -WindowStyle Hidden
-    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
-    while (-not $process.HasExited -and (Get-Date) -lt $deadline) {
-        Start-Sleep -Seconds 3
-    }
-
-    $timedOut = -not $process.HasExited
-    if ($timedOut) {
-        Stop-Process -Id $process.Id -Force
-        $process.WaitForExit()
-    }
-
     $status = 'error'
     $report = $null
-    if (-not $timedOut -and $process.ExitCode -eq 0 -and
+    if (-not $timedOut -and $exitCode -eq 0 -and
         (Test-Path -LiteralPath $OutputPath)) {
         $report = Get-Content -LiteralPath $OutputPath -Raw | ConvertFrom-Json
-        if ($null -ne $report.fixedTicksPerSecond) {
+        if ($null -ne $report.fixedTicksPerSecond -and $report.sampledFrames -gt 0 -and
+            $report.batchMode -eq ($Mode -eq 'Batch') -and (!$Detailed -or
+                ($report.metrics.Count -gt 0 -and (Test-Path ([IO.Path]::ChangeExtension($OutputPath,'csv')))))) {
             $status = if (Test-AttemptPassed -Report $report) {
                 'passed'
             } else {
@@ -168,175 +158,185 @@ function Invoke-PerformanceAttempt {
     }
 }
 
-$licensingIpc = Get-LicensingIpcChannel
-if ([string]::IsNullOrWhiteSpace($licensingIpc)) {
-    $licensingIpc = "LicenseClient-$env:USERNAME"
-}
-
-$runId = 'stress-' + (Get-Date -Format 'yyyyMMdd-HHmmss')
-$runRoot = Join-Path $OutputDir (Join-Path $Scene $runId)
-New-Item -ItemType Directory -Path $runRoot -Force | Out-Null
-
-$attempts = @()
-$scale = $StartScale
-$lastPassingScale = $null
-$firstFailingScale = $null
-$thresholdReportPath = $null
-$limitFound = $false
-$noLimit = $false
-$aborted = $false
-
-while ($scale -le $MaxScale) {
-    $attemptPath = Join-Path $runRoot ("scale-{0}" -f $scale)
-    New-Item -ItemType Directory -Path $attemptPath -Force | Out-Null
-    $writeDetailed = $scale -eq 4096
-    $reportPath = if ($writeDetailed) {
-        Join-Path $attemptPath 'report-detailed.json'
-    } else {
-        Join-Path $attemptPath 'report.json'
+$mutex = [Threading.Mutex]::new($false,'Local\FactoryWithDotsUnitySession')
+try {
+    try { $held = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $held = $true }
+    if (!$held) { throw 'Unity task in progress' }
+    if ($Mode -eq 'Editor') {
+        $before = & "$tools/Invoke-UnitySession.ps1" Status | ConvertFrom-Json
+        $layout = & "$tools/Invoke-UnitySession.ps1" Scenes
     }
+    $runId = $(if ($SingleCapture) { 'capture-' } else { 'stress-' }) + (Get-Date -Format 'yyyyMMdd-HHmmss-fff')
+    $runRoot = Join-Path $OutputDir (Join-Path $Scene $runId)
+    New-Item -ItemType Directory -Path $runRoot -Force | Out-Null
 
-    $result = Invoke-PerformanceAttempt `
-        -Scale $scale `
-        -Detailed $writeDetailed `
-        -OutputPath $reportPath
-    $status = $result.Status
-    $report = $result.Report
+    $attempts = @()
+    $scale = $StartScale
+    $lastPassingScale = $null
+    $firstFailingScale = $null
+    $thresholdReportPath = $null
+    $limitFound = $false
+    $noLimit = $false
+    $aborted = $false
 
-    if ($status -eq 'passed' -and -not $writeDetailed -and
-        $null -ne $report -and
-        ($report.beltEntities -eq 4096 -or
-         $report.itemEntities -eq 4096 -or
-         $report.expectedBelts -eq 4096 -or
-         $report.peakBeltEntities -eq 4096)) {
-        $writeDetailed = $true
-        $reportPath = Join-Path $attemptPath 'report-detailed.json'
+    while ($scale -le $MaxScale) {
+        $attemptPath = Join-Path $runRoot ("scale-{0}" -f $scale)
+        New-Item -ItemType Directory -Path $attemptPath -Force | Out-Null
+        $writeDetailed = $SingleCapture -or $scale -eq 4096
+        $reportPath = if ($writeDetailed) {
+            Join-Path $attemptPath 'report-detailed.json'
+        } else {
+            Join-Path $attemptPath 'report.json'
+        }
+
         $result = Invoke-PerformanceAttempt `
             -Scale $scale `
-            -Detailed $true `
+            -Detailed $writeDetailed `
             -OutputPath $reportPath
         $status = $result.Status
         $report = $result.Report
+
+        if ($status -eq 'passed' -and -not $writeDetailed -and
+            $null -ne $report -and
+            ($report.beltEntities -eq 4096 -or
+             $report.itemEntities -eq 4096 -or
+             $report.expectedBelts -eq 4096 -or
+             $report.peakBeltEntities -eq 4096)) {
+            $writeDetailed = $true
+            $reportPath = Join-Path $attemptPath 'report-detailed.json'
+            $result = Invoke-PerformanceAttempt `
+                -Scale $scale `
+                -Detailed $true `
+                -OutputPath $reportPath
+            $status = $result.Status
+            $report = $result.Report
+        }
+
+        if ($status -eq 'failed' -and -not $writeDetailed) {
+            $writeDetailed = $true
+            $reportPath = Join-Path $attemptPath 'report-detailed.json'
+            $result = Invoke-PerformanceAttempt `
+                -Scale $scale `
+                -Detailed $true `
+                -OutputPath $reportPath
+            $status = $result.Status
+            $report = $result.Report
+        }
+
+        $attempt = [pscustomobject]@{
+            scale = $scale
+            scaleUnit = if ($null -ne $report.scaleUnit) { $report.scaleUnit } else { '' }
+            status = $status
+            fixedTicksPerSecond = if ($null -ne $report) {
+                [double]$report.fixedTicksPerSecond
+            } else {
+                0
+            }
+            framesPerSecond = if ($null -ne $report) {
+                [double]$report.framesPerSecond
+            } else {
+                0
+            }
+            frameTimeMeanMilliseconds = if ($null -ne $report) {
+                [double]$report.frameTimeMeanMilliseconds
+            } else {
+                0
+            }
+            frameTimeP95Milliseconds = if ($null -ne $report) {
+                [double]$report.frameTimeP95Milliseconds
+            } else {
+                0
+            }
+            beltEntities = if ($null -ne $report) {
+                [int]$report.beltEntities
+            } else {
+                0
+            }
+            itemEntities = if ($null -ne $report) {
+                [int]$report.itemEntities
+            } else {
+                0
+            }
+            reportPath = $reportPath
+        }
+        $attempts += $attempt
+
+        if ($status -eq 'passed') {
+            $lastPassingScale = $scale
+        } elseif ($status -eq 'failed') {
+            $limitFound = $true
+            $firstFailingScale = $scale
+            $thresholdReportPath = $reportPath
+            break
+        } else {
+            $aborted = $true
+            break
+        }
+
+        if ($scale -ge $MaxScale) {
+            $noLimit = $true
+            break
+        }
+        if ($scale -gt [int]::MaxValue / $Multiplier) {
+            $noLimit = $true
+            break
+        }
+        $scale *= $Multiplier
     }
 
-    if ($status -eq 'failed' -and -not $writeDetailed) {
-        $writeDetailed = $true
-        $reportPath = Join-Path $attemptPath 'report-detailed.json'
-        $result = Invoke-PerformanceAttempt `
-            -Scale $scale `
-            -Detailed $true `
-            -OutputPath $reportPath
-        $status = $result.Status
-        $report = $result.Report
+    if (-not $limitFound -and -not $noLimit -and -not $aborted) {
+        $noLimit = $true
     }
 
-    $attempt = [pscustomobject]@{
-        scale = $scale
-        scaleUnit = if ($null -ne $report.scaleUnit) { $report.scaleUnit } else { '' }
-        status = $status
-        fixedTicksPerSecond = if ($null -ne $report) {
-            [double]$report.fixedTicksPerSecond
-        } else {
-            0
+    $summary = [pscustomobject]@{
+        mode = $Mode
+        runId = $runId
+        scene = $Scene
+        loadPercent = $LoadPercent
+        warmupSeconds = $WarmupSeconds
+        sampleSeconds = $SampleSeconds
+        timeDelaySeconds = $TimeDelaySeconds
+        dragSeconds = $DragSeconds
+        demolitionOrder = $DemolitionOrder
+        startScale = $StartScale
+        maxScale = $MaxScale
+        multiplier = $Multiplier
+        tpsThreshold = $TpsThreshold
+        fpsThreshold = $FpsThreshold
+        thresholdMode = $ThresholdMode
+        attempts = $attempts
+        result = [pscustomobject]@{
+            foundLimit = $limitFound
+            noLimit = $noLimit
+            aborted = $aborted
+            lastPassingScale = $lastPassingScale
+            firstFailingScale = $firstFailingScale
+            thresholdReportPath = $thresholdReportPath
         }
-        framesPerSecond = if ($null -ne $report) {
-            [double]$report.framesPerSecond
-        } else {
-            0
-        }
-        frameTimeMeanMilliseconds = if ($null -ne $report) {
-            [double]$report.frameTimeMeanMilliseconds
-        } else {
-            0
-        }
-        frameTimeP95Milliseconds = if ($null -ne $report) {
-            [double]$report.frameTimeP95Milliseconds
-        } else {
-            0
-        }
-        beltEntities = if ($null -ne $report) {
-            [int]$report.beltEntities
-        } else {
-            0
-        }
-        itemEntities = if ($null -ne $report) {
-            [int]$report.itemEntities
-        } else {
-            0
-        }
-        reportPath = $reportPath
     }
-    $attempts += $attempt
 
-    if ($status -eq 'passed') {
-        $lastPassingScale = $scale
-    } elseif ($status -eq 'failed') {
-        $limitFound = $true
-        $firstFailingScale = $scale
-        $thresholdReportPath = $reportPath
-        break
+    $summaryPath = Join-Path $runRoot 'stress-summary.json'
+    $summary | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $summaryPath -Encoding UTF8
+    $attempts | Export-Csv -LiteralPath (Join-Path $runRoot 'attempts.csv') -NoTypeInformation
+
+    if ($aborted) { throw "Capture failed. See $summaryPath" }
+    if ($SingleCapture) { return $attempt }
+    if ($null -ne $thresholdReportPath) {
+        Write-Host "[factory-stress] LIMIT FOUND: first failing scale=$firstFailingScale, last passing scale=$lastPassingScale"
+        Write-Host "[factory-stress] Threshold report: $thresholdReportPath"
     } else {
-        $aborted = $true
-        break
+        Write-Host "[factory-stress] No limit found up to scale=$MaxScale"
     }
+    Write-Host "[factory-stress] Summary: $summaryPath"
 
-    if ($scale -ge $MaxScale) {
-        $noLimit = $true
-        break
+    [pscustomobject]@{
+        RunRoot = $runRoot
+        SummaryPath = $summaryPath
+        LimitFound = $limitFound
+        LastPassingScale = $lastPassingScale
+        FirstFailingScale = $firstFailingScale
     }
-    if ($scale -gt [int]::MaxValue / $Multiplier) {
-        $noLimit = $true
-        break
-    }
-    $scale *= $Multiplier
-}
-
-if (-not $limitFound -and -not $noLimit -and -not $aborted) {
-    $noLimit = $true
-}
-
-$summary = [pscustomobject]@{
-    runId = $runId
-    scene = $Scene
-    loadPercent = $LoadPercent
-    warmupSeconds = $WarmupSeconds
-    sampleSeconds = $SampleSeconds
-    timeDelaySeconds = $TimeDelaySeconds
-    dragSeconds = $DragSeconds
-    demolitionOrder = $DemolitionOrder
-    startScale = $StartScale
-    maxScale = $MaxScale
-    multiplier = $Multiplier
-    tpsThreshold = $TpsThreshold
-    fpsThreshold = $FpsThreshold
-    thresholdMode = $ThresholdMode
-    attempts = $attempts
-    result = [pscustomobject]@{
-        foundLimit = $limitFound
-        noLimit = $noLimit
-        aborted = $aborted
-        lastPassingScale = $lastPassingScale
-        firstFailingScale = $firstFailingScale
-        thresholdReportPath = $thresholdReportPath
-    }
-}
-
-$summaryPath = Join-Path $runRoot 'stress-summary.json'
-$summary | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $summaryPath -Encoding UTF8
-$attempts | Export-Csv -LiteralPath (Join-Path $runRoot 'attempts.csv') -NoTypeInformation
-
-if ($null -ne $thresholdReportPath) {
-    Write-Host "[factory-stress] LIMIT FOUND: first failing scale=$firstFailingScale, last passing scale=$lastPassingScale"
-    Write-Host "[factory-stress] Threshold report: $thresholdReportPath"
-} else {
-    Write-Host "[factory-stress] No limit found up to scale=$MaxScale"
-}
-Write-Host "[factory-stress] Summary: $summaryPath"
-
-[pscustomobject]@{
-    RunRoot = $runRoot
-    SummaryPath = $summaryPath
-    LimitFound = $limitFound
-    LastPassingScale = $lastPassingScale
-    FirstFailingScale = $firstFailingScale
+} finally {
+    if ($held) { $mutex.ReleaseMutex() }
+    $mutex.Dispose()
 }

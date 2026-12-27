@@ -4,13 +4,13 @@
     {
       "id": 1,
       "prompt": "Capture the default Factory performance scenario.",
-      "expected_output": "Check open Editors first; fixed 4096 FullLoop scale64 load100; no quit; verify current JSON/CSV.",
+      "expected_output": "Reuse the clean matching Editor or guarded batch when none is open; fixed 4096 FullLoop scale64 load100; no quit; verify current JSON/CSV.",
       "files": []
     },
     {
       "id": 2,
       "prompt": "Stress test Factory across increasing scales with finite limits.",
-      "expected_output": "Explicit stress authorization; process guard before work/attempts; existing stress runner; StressTest outputs.",
+      "expected_output": "Explicit stress authorization; check the selected mode and require finite bounds; existing stress runner; StressTest outputs.",
       "files": []
     },
     {

@@ -1,0 +1,3 @@
+"scale","scaleUnit","status","fixedTicksPerSecond","framesPerSecond","frameTimeMeanMilliseconds","frameTimeP95Milliseconds","beltEntities","itemEntities","reportPath"
+"2","belts","passed","63.93259669718862","158.3330715078812","6.292901258939166","7.661097124218941","2","1","D:\UnityProject\Factory-with-DOTS\PerformanceReports\StressTest\Perf_Straight_Scalable\stress-20261227-212244-826\scale-2\report.json"
+"4","belts","passed","63.3428624906028","170.0780796007524","5.856837539269952","6.656802725046873","4","2","D:\UnityProject\Factory-with-DOTS\PerformanceReports\StressTest\Perf_Straight_Scalable\stress-20261227-212244-826\scale-4\report.json"

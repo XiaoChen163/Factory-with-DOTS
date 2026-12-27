@@ -23,6 +23,7 @@ public sealed class FactoryItemSearchPopup : PopupWindowContent
     public override void OnOpen()
     {
         var root = editorWindow.rootVisualElement;
+        root.style.unityTextGenerator = TextGeneratorType.Standard;
         root.style.paddingLeft = 6;
         root.style.paddingRight = 6;
         var search = new TextField("搜索物品") { name = "item-picker-search" };

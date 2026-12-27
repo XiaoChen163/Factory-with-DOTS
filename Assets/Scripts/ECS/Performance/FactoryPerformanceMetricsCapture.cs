@@ -70,11 +70,38 @@ public sealed class FactoryPerformanceMetricsCapture : MonoBehaviour
     private float sampleSeconds;
     private bool compactOutput;
 
+#if UNITY_EDITOR
+    public const string SessionKey = "Factory.Performance.Request";
+
+    [Serializable]
+    public sealed class Request
+    {
+        public string id;
+        public string scene;
+        public string[] arguments;
+        public int timeout;
+    }
+#endif
+
+    internal static string[] CaptureArguments()
+    {
+#if UNITY_EDITOR
+        if (!Application.isBatchMode)
+        {
+            string json = UnityEditor.SessionState.GetString(SessionKey, "");
+            return string.IsNullOrEmpty(json)
+                ? Array.Empty<string>()
+                : JsonUtility.FromJson<Request>(json).arguments;
+        }
+#endif
+        return Environment.GetCommandLineArgs();
+    }
+
     public static void StartIfRequested(
         FactoryPerformanceScenarioDefinition definition,
         FactoryBuildStressDriver driver = null)
     {
-        string[] arguments = Environment.GetCommandLineArgs();
+        string[] arguments = CaptureArguments();
         if (Array.IndexOf(arguments, CaptureArgument) < 0)
         {
             return;
@@ -110,6 +137,17 @@ public sealed class FactoryPerformanceMetricsCapture : MonoBehaviour
         capture.StartCoroutine(capture.Capture());
     }
 
+    private List<MetricRecorder> activeRecorders;
+
+    private void OnDestroy() => ReleaseRecorders();
+
+    private void ReleaseRecorders()
+    {
+        if (activeRecorders == null) return;
+        foreach (var recorder in activeRecorders) recorder.Dispose();
+        activeRecorders = null;
+    }
+
     private IEnumerator Capture()
     {
         Debug.Log(
@@ -125,7 +163,7 @@ public sealed class FactoryPerformanceMetricsCapture : MonoBehaviour
         GC.Collect();
         yield return null;
 
-        List<MetricRecorder> recorders = CreateMetricRecorders();
+        var recorders = activeRecorders = CreateMetricRecorders();
         float effectiveSampleSeconds = sampleSeconds;
         if (driver != null)
         {
@@ -224,10 +262,7 @@ public sealed class FactoryPerformanceMetricsCapture : MonoBehaviour
             actualSampleSeconds);
 
         WriteResults(report, recorders, frames, frameCount);
-        for (int i = 0; i < recorders.Count; i++)
-        {
-            recorders[i].Dispose();
-        }
+        ReleaseRecorders();
 
         Debug.Log(
             "[ECS Performance] CAPTURE COMPLETE: " + outputPath +
@@ -528,6 +563,7 @@ public sealed class FactoryPerformanceMetricsCapture : MonoBehaviour
             JsonUtility.ToJson(
                 new FactoryPerformanceCompactReport
                 {
+                    batchMode = Application.isBatchMode,
                     scenario = report.scenario,
                     displayName = report.displayName,
                     scale = report.scale,
@@ -845,7 +881,15 @@ public sealed class FactoryPerformanceMetricsCapture : MonoBehaviour
     private static void ExitBatchMode(int exitCode)
     {
 #if UNITY_EDITOR
-        UnityEditor.EditorApplication.Exit(exitCode);
+        if (Application.isBatchMode)
+        {
+            UnityEditor.EditorApplication.Exit(exitCode);
+        }
+        else if (!string.IsNullOrEmpty(UnityEditor.SessionState.GetString(SessionKey, "")))
+        {
+            UnityEditor.SessionState.SetBool(SessionKey + ".complete", exitCode == 0);
+            UnityEditor.EditorApplication.isPlaying = false;
+        }
 #else
         Application.Quit(exitCode);
 #endif
@@ -1013,6 +1057,7 @@ public sealed class FactoryPerformanceCaptureReport
 [Serializable]
 public sealed class FactoryPerformanceCompactReport
 {
+    public bool batchMode;
     public string scenario;
     public string displayName;
     public int scale;

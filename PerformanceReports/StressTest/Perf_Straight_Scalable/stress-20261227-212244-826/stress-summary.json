@@ -1,0 +1,51 @@
+{
+  "mode": "Editor",
+  "runId": "stress-20261227-212244-826",
+  "scene": "Perf_Straight_Scalable",
+  "loadPercent": 50,
+  "warmupSeconds": 1.0,
+  "sampleSeconds": 2.0,
+  "timeDelaySeconds": 0.25,
+  "dragSeconds": 0.25,
+  "demolitionOrder": 0,
+  "startScale": 2,
+  "maxScale": 4,
+  "multiplier": 2,
+  "tpsThreshold": 0.0,
+  "fpsThreshold": 0.0,
+  "thresholdMode": "Any",
+  "attempts": [
+    {
+      "scale": 2,
+      "scaleUnit": "belts",
+      "status": "passed",
+      "fixedTicksPerSecond": 63.93259669718862,
+      "framesPerSecond": 158.3330715078812,
+      "frameTimeMeanMilliseconds": 6.292901258939166,
+      "frameTimeP95Milliseconds": 7.661097124218941,
+      "beltEntities": 2,
+      "itemEntities": 1,
+      "reportPath": "D:\\UnityProject\\Factory-with-DOTS\\PerformanceReports\\StressTest\\Perf_Straight_Scalable\\stress-20261227-212244-826\\scale-2\\report.json"
+    },
+    {
+      "scale": 4,
+      "scaleUnit": "belts",
+      "status": "passed",
+      "fixedTicksPerSecond": 63.3428624906028,
+      "framesPerSecond": 170.0780796007524,
+      "frameTimeMeanMilliseconds": 5.856837539269952,
+      "frameTimeP95Milliseconds": 6.656802725046873,
+      "beltEntities": 4,
+      "itemEntities": 2,
+      "reportPath": "D:\\UnityProject\\Factory-with-DOTS\\PerformanceReports\\StressTest\\Perf_Straight_Scalable\\stress-20261227-212244-826\\scale-4\\report.json"
+    }
+  ],
+  "result": {
+    "foundLimit": false,
+    "noLimit": true,
+    "aborted": false,
+    "lastPassingScale": 4,
+    "firstFailingScale": null,
+    "thresholdReportPath": null
+  }
+}

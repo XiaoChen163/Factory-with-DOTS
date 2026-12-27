@@ -79,7 +79,7 @@ public sealed class FactoryPerformanceScenarioBootstrap : MonoBehaviour
         DontDestroyOnLoad(bootstrapObject);
         FactoryPerformanceScenarioBootstrap bootstrap =
             bootstrapObject.AddComponent<FactoryPerformanceScenarioBootstrap>();
-        string[] arguments = Environment.GetCommandLineArgs();
+        string[] arguments = FactoryPerformanceMetricsCapture.CaptureArguments();
         int scale = ReadOptionalIntArgument(arguments, ScaleArgument, 0);
         if (scale <= 0)
         {

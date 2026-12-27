@@ -243,7 +243,7 @@ namespace Factory.Tests
                 Assert.That(window.rootVisualElement.Q<IntegerField>("ammo-damage"), Is.Null);
                 window.DiscardChanges();
             }
-            finally { Object.DestroyImmediate(window); }
+            finally { ContentWindowTestCleanup.Close(window); }
         }
     }
 }

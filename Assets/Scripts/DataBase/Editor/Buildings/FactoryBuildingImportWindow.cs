@@ -32,6 +32,7 @@ public sealed class FactoryBuildingImportWindow : EditorWindow
     public void CreateGUI()
     {
         var root = rootVisualElement;
+        root.style.unityTextGenerator = TextGeneratorType.Standard;
         root.Clear();
         root.style.paddingLeft = root.style.paddingRight = 12;
         root.style.paddingTop = root.style.paddingBottom = 12;

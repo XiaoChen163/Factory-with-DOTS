@@ -92,6 +92,7 @@ namespace Factory.Tests
                 yield return null;
                 window.CreateGUI();
                 var root = window.rootVisualElement;
+                Assert.That(root.style.unityTextGenerator.value, Is.EqualTo(TextGeneratorType.Standard));
                 Assert.That(root.Q("model-import-item-key"), Is.Not.Null);
                 Assert.That(root.Q("model-import-json"), Is.Null);
                 root.Q<PopupField<string>>("model-import-mode").value = "建筑";

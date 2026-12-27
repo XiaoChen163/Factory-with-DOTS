@@ -145,6 +145,7 @@ namespace Factory.Tests
                 preview = window.PreviewBuildingImport(Json("furnace")); yield return null;
                 Assert.That(window.rootVisualElement.Q("building-import-preview"), Is.Null);
                 Assert.That(window.hasUnsavedChanges, Is.False, "Opening a preview must not alter the draft.");
+                Assert.That(preview.rootVisualElement.style.unityTextGenerator.value, Is.EqualTo(TextGeneratorType.Standard));
                 Assert.That(preview.rootVisualElement.Q<Toggle>("import-footprint").value, Is.False);
                 Assert.That(preview.rootVisualElement.Q<Toggle>("import-ports").value, Is.False);
                 Assert.That(preview.rootVisualElement.Q<Toggle>("import-colliders").value, Is.False);
@@ -187,13 +188,14 @@ namespace Factory.Tests
                     Assert.That(window.hasUnsavedChanges, Is.False, "Selecting and inspecting must not modify spatial data.");
                 }
                 preview = window.PreviewBuildingImport(Json()); yield return null;
+                Assert.That(preview.rootVisualElement.style.unityTextGenerator.value, Is.EqualTo(TextGeneratorType.Standard));
                 Assert.That(preview.rootVisualElement.Q<Toggle>("import-footprint").value, Is.True);
                 Assert.That(preview.rootVisualElement.Q<Toggle>("import-ports").value, Is.True);
                 Assert.That(preview.rootVisualElement.Q<Toggle>("import-colliders").value, Is.True);
             }
             finally
             {
-                Object.DestroyImmediate(window);
+                ContentWindowTestCleanup.Close(window);
                 if (preview != null) preview.Close();
             }
         }

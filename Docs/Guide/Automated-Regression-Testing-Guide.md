@@ -6,7 +6,7 @@
 
 当前测试环境：
 
-- Unity：`6000.3.19f1`
+- Unity：`6000.7.0f1`
 - Entities：`1.4.8`
 - Unity Test Framework：`1.6.0`
 - 测试程序集：`Factory.Tests`（EditMode）、`Factory.PlayModeTests`（PlayMode）
@@ -46,7 +46,7 @@
 
 ## 3. 当前自动化测试项目
 
-测试按模块组织，保留 EditMode / PlayMode 两个程序集边界。当前 EditMode 为 285 个展开后的测试用例，PlayMode 为 30 个；新增参数化用例后，以 Test Runner 实际发现数量为准。
+测试按模块组织，保留 EditMode / PlayMode 两个程序集边界。以 Test Runner 在当前版本实际发现的用例数为准。
 
 | 目录 | 覆盖范围 |
 |---|---|
@@ -148,7 +148,19 @@ duration=0.091849
 
 `Temp` 中的请求和结果文件不是项目资产，不应提交到版本控制。
 
-### 4.3 命令行运行
+### 4.3 使用 CLI 复用当前编辑器
+
+在项目根目录使用 PowerShell 7。默认 Auto 在 Unity 已运行时检查当前项目的主编辑器，未运行时使用 Batch。指定 Editor 可禁止启动新进程。
+
+```powershell
+./Tools/FactoryTest.ps1 All -Mode Editor
+./Tools/FactoryTest.ps1 EditMode -Filter UiCommandTests
+./Tools/FactoryTest.ps1 PlayMode -Filter FirstPersonInteractionReachPlayModeTests
+```
+
+先保存场景、退出 Prefab Mode 并停止播放。执行中请勿编辑项目。导入类测试可能重建图标或资源元数据，运行前后应检查工作区。Editor 结果写入 Logs 下带操作 ID 的 JSON，包含汇总和失败明细。Batch 生成 XML。
+
+### 4.4 独立批处理
 
 执行命令前必须关闭所有 Unity Editor。使用项目的守护脚本启动，结果写入 `Logs`，避免 Unity 退出时清理 `Temp`。
 

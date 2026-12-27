@@ -8,55 +8,41 @@ description: Run and interpret ECS performance captures and explicitly requested
 This is a project-only skill. Resolve the project root from this skill's location; the current
 checkout is D:/UnityProject/Factory-with-DOTS. Never route another project's profiling to these scenes.
 
-## Editor preflight
+## Choose a mode
 
-Before modifying the project or running a capture, check Get-Process -Name Unity.
-If any Unity Editor is running, stop and tell the user to close it before continuing.
-Do not attach, reuse, start another Editor, or close the existing Editor or its licensing processes.
-The project unity-launch skill defines version discovery, permissions and bounded process ownership.
-Read its [SKILL.md](../unity-launch/SKILL.md).
-This project's scripts/Run-UnityBatch.ps1 forwards to that one guarded runner; it does not duplicate it.
+Read [unity-launch](../unity-launch/SKILL.md). Use PowerShell 7 from this checkout.
+Auto selects the existing main Editor via CLI and Pipeline if Unity is running.
+Otherwise it uses the guarded batch runner. Never start another Editor on a failed
+connection. Editor requires a clean saved layout, no Prefab Mode and stopped playback.
+Do not run while the user is editing. Batch requires all Editors closed. Use Batch
+for headless measurements, forced SubScene reimport or isolated extreme loads.
 
 ## Select the measurement
 
-Follow the current policy in Assets/Scenes/Performance/README.md. Default runs use a fixed
-4096-scale scenario: Perf_4096_Mk4_FullLoop, scale 64, load 100 percent. Smaller diagnostic runs
-are allowed when specifically requested. Stress matrices require an explicit user request;
-use Tools/FactoryStress/Run-FactoryStressTest.ps1 with finite bounds and outputs under
-PerformanceReports/StressTest. Check that no Editor is running before invoking that legacy tool,
-and before each new attempt; never bypass the existing-Editor stop rule.
-
-Reuse FactoryPerformanceBatchRunner.Run in Factory.Editor; it opens the selected performance
-scene, schedules Play Mode, and the runtime capture exits the Editor. Do not pass -quit for this
-asynchronous pipeline. Capture steady-state samples only after the READY marker.
+Follow Assets/Scenes/Performance/README.md. Run the fixed 4096 FullLoop by default
+(scale 64, load 100%, warmup 5s, sample 10s). Use smaller diagnostics only on request.
+Stress requires explicit authorization and a finite maximum. The second example is
+a short smoke test, with thresholds disabled. Do not run it by default.
 
 ```powershell
-& '<this-skill-dir>/scripts/Run-UnityBatch.ps1' `
-  -TimeoutSeconds 240 `
-  -ExtraArgs @(
-    '-nographics',
-    '-executeMethod', 'FactoryPerformanceBatchRunner.Run',
-    '-factoryPerformanceScene', 'Perf_4096_Mk4_FullLoop',
-    '-factoryPerformanceScale', '64',
-    '-factoryPerformanceLoadPercent', '100',
-    '-factoryPerformanceCapture',
-    '-factoryPerformanceWarmupSeconds', '5',
-    '-factoryPerformanceSampleSeconds', '10',
-    '-factoryPerformanceOutput', '<project-root>/PerformanceReports/fixed-4096.json'
-  )
+./Tools/FactoryStress/FactoryPerformance.ps1
+./Tools/FactoryStress/Run-FactoryStressTest.ps1 -Mode Editor -StartScale 2 -MaxScale 4 -TpsThreshold 0
 ```
 
-Use graphics when the requested measurement includes rendering. A headless result measures
-simulation/CPU work and is not a rendering benchmark. Use distinct output paths for comparisons.
-The project version currently is 6000.3.19f1; the runner reads ProjectVersion.txt rather than freezing it.
+In Editor mode the script submits one request via editor invoke_menu, waits for
+the matching completion file, and checks the original PID, stopped playback and
+scene layout. The Editor restores playModeStartScene on return to Edit Mode.
+Never call FactoryPerformanceBatchRunner.Run on a live Editor. In Batch mode
+the runner opens the scene and exits itself. Omit -quit. Add -Graphics to measure
+rendering in Batch. Live runs always include Editor overhead.
 
 ## Validate and report
 
-Require ExitCode 0, TimedOut false, then these log stages in order:
-Opening batch scene, Entering Play Mode for capture, READY, CAPTURE COMPLETE.
-Require the requested JSON and nonempty sampledFrames/metrics; CSV is expected unless
--factoryPerformanceCompact was requested. Confirm scenario, scale/load, and sample duration
-match the request, and only compare like-for-like runs.
+For Batch require ExitCode 0, no timeout and the opening and Play Mode markers.
+For both modes verify READY before CAPTURE COMPLETE and inspect the requested
+report, sampledFrames and actual sample duration. Detailed runs need CSV and
+metrics. Compact stress attempts need JSON. Compare only matching modes and
+scenarios. Stress reports live under PerformanceReports/StressTest.
 
 Report mean and P95 frame time, fixed ticks/second, accepted transfers/second and relevant ECS
 markers. State scene, scale, load, sampling duration, headless/graphics mode and artifact paths.

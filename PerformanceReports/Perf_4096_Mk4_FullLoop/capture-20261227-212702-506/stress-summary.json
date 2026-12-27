@@ -1,0 +1,39 @@
+{
+  "mode": "Editor",
+  "runId": "capture-20261227-212702-506",
+  "scene": "Perf_4096_Mk4_FullLoop",
+  "loadPercent": 100,
+  "warmupSeconds": 5.0,
+  "sampleSeconds": 10.0,
+  "timeDelaySeconds": 0.25,
+  "dragSeconds": 0.25,
+  "demolitionOrder": 0,
+  "startScale": 64,
+  "maxScale": 64,
+  "multiplier": 2,
+  "tpsThreshold": 0.0,
+  "fpsThreshold": 0.0,
+  "thresholdMode": "Any",
+  "attempts": [
+    {
+      "scale": 64,
+      "scaleUnit": "side",
+      "status": "passed",
+      "fixedTicksPerSecond": 61.56966071730363,
+      "framesPerSecond": 121.14030647625324,
+      "frameTimeMeanMilliseconds": 8.244475171895138,
+      "frameTimeP95Milliseconds": 9.849143959581854,
+      "beltEntities": 4096,
+      "itemEntities": 4096,
+      "reportPath": "D:\\UnityProject\\Factory-with-DOTS\\PerformanceReports\\Perf_4096_Mk4_FullLoop\\capture-20261227-212702-506\\scale-64\\report-detailed.json"
+    }
+  ],
+  "result": {
+    "foundLimit": false,
+    "noLimit": true,
+    "aborted": false,
+    "lastPassingScale": 64,
+    "firstFailingScale": null,
+    "thresholdReportPath": null
+  }
+}

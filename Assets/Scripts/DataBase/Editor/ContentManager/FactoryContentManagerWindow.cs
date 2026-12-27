@@ -48,6 +48,7 @@ public sealed partial class FactoryContentManagerWindow : EditorWindow
 
     public void CreateGUI()
     {
+        rootVisualElement.style.unityTextGenerator = TextGeneratorType.Standard;
         Run(() =>
         {
             if (draft == null)

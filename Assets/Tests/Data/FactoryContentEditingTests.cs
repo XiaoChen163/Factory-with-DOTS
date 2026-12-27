@@ -11,6 +11,17 @@ using Object = UnityEngine.Object;
 
 namespace Factory.Tests
 {
+    internal static class ContentWindowTestCleanup
+    {
+        public static void Close(FactoryContentManagerWindow window)
+        {
+            if (window == null) return;
+            // Release the native host as well as the managed window, even on assertion failures.
+            if (window.hasUnsavedChanges) window.DiscardChanges();
+            window.Close();
+        }
+    }
+
     public sealed class FactoryContentEditingTests
     {
         [UnityTest]
@@ -24,6 +35,8 @@ namespace Factory.Tests
                 window.CreateGUI();
                 var field = window.rootVisualElement.Q<TextField>("item-name");
                 Assert.That(field, Is.Not.Null);
+                yield return null;
+                Assert.That(field.labelElement.resolvedStyle.unityTextGenerator, Is.EqualTo(TextGeneratorType.Standard));
                 Assert.That(field.isDelayed, Is.False, "Typing must mark the draft dirty before the field loses focus.");
                 field.value += "draft";
                 Assert.That(window.hasUnsavedChanges, Is.True);
@@ -31,7 +44,7 @@ namespace Factory.Tests
                 Assert.That(window.hasUnsavedChanges, Is.False);
                 window.DiscardChanges();
             }
-            finally { Object.DestroyImmediate(window); }
+            finally { ContentWindowTestCleanup.Close(window); }
         }
 
         [Test]

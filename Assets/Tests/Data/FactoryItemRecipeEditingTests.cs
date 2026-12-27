@@ -189,6 +189,7 @@ namespace Factory.Tests
                 Assert.That(popup.editorWindow, Is.Not.Null);
                 var root = popup.editorWindow.rootVisualElement;
                 Assert.That(root.panel, Is.Not.Null, "The popup must be attached to an editor panel before interacting.");
+                Assert.That(root.style.unityTextGenerator.value, Is.EqualTo(TextGeneratorType.Standard));
                 root.Q<TextField>("item-picker-search").value = "铁矿";
                 var buttons = root.Q<ScrollView>("item-picker-list").Query<Button>().ToList();
                 Assert.That(buttons.Count, Is.EqualTo(1));
@@ -205,7 +206,7 @@ namespace Factory.Tests
             finally
             {
                 if (popup?.editorWindow != null) popup.editorWindow.Close();
-                Object.DestroyImmediate(window);
+                ContentWindowTestCleanup.Close(window);
             }
         }
     }

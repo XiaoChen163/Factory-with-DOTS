@@ -12,6 +12,7 @@ public static class FactoryPerformanceBatchRunner
 
     public static void ReimportSubSceneAndRun()
     {
+        if (!Application.isBatchMode) throw new InvalidOperationException("Batch only.");
         Debug.Log(
             "[ECS Performance] Force reimporting shared SubScene: " +
             SharedSubScenePath);
@@ -24,6 +25,7 @@ public static class FactoryPerformanceBatchRunner
 
     public static void Run()
     {
+        if (!Application.isBatchMode) throw new InvalidOperationException("Batch only.");
         try
         {
             string[] arguments = Environment.GetCommandLineArgs();
@@ -55,7 +57,7 @@ public static class FactoryPerformanceBatchRunner
         catch (Exception exception)
         {
             Debug.LogException(exception);
-            EditorApplication.Exit(2);
+            if (Application.isBatchMode) EditorApplication.Exit(2);
         }
     }
 
@@ -71,5 +73,103 @@ public static class FactoryPerformanceBatchRunner
         return index >= 0 && index + 1 < arguments.Length
             ? arguments[index + 1]
             : null;
+    }
+}
+
+// Use a temporary Play Mode start scene. Never replace the user's edit-mode layout.
+[InitializeOnLoad]
+internal static class FactoryPerformanceSession
+{
+    private const string Key = FactoryPerformanceMetricsCapture.SessionKey;
+    private const string RequestFile = "Temp/FactoryPerformance.request.json";
+    private static string id;
+    private static double deadline;
+
+    static FactoryPerformanceSession()
+    {
+        id = SessionState.GetString(Key + ".id", "");
+        double.TryParse(SessionState.GetString(Key + ".deadline", ""),
+            System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out deadline);
+        EditorApplication.playModeStateChanged += state =>
+        {
+            if (state == PlayModeStateChange.EnteredEditMode) Finish();
+        };
+        EditorApplication.update += Watch;
+    }
+
+    [MenuItem("Tools/Factory/Run Pending Capture")]
+    private static void Begin()
+    {
+        if (!File.Exists(RequestFile) || !string.IsNullOrEmpty(id)) return;
+        if ((DateTime.UtcNow - File.GetLastWriteTimeUtc(RequestFile)).TotalSeconds > 120)
+            throw new InvalidOperationException("Expired capture request.");
+        string json = File.ReadAllText(RequestFile);
+        File.Delete(RequestFile);
+        var request = JsonUtility.FromJson<FactoryPerformanceMetricsCapture.Request>(json);
+        if (!Guid.TryParseExact(request.id, "N", out _)) return;
+        var scene = AssetDatabase.LoadAssetAtPath<SceneAsset>(
+            "Assets/Scenes/Performance/" + request.scene + ".unity");
+        if (Application.isBatchMode || EditorApplication.isPlayingOrWillChangePlaymode ||
+            EditorApplication.isCompiling || EditorApplication.isUpdating || !scene ||
+            UnityEditor.SceneManagement.PrefabStageUtility.GetCurrentPrefabStage() != null ||
+            request.timeout < 1 || request.scene != scene.name)
+        {
+            Signal(request.id, "Rejected: busy, invalid scene or Prefab Mode");
+            return;
+        }
+        for (int i = 0; i < UnityEngine.SceneManagement.SceneManager.sceneCount; i++)
+        {
+            var open = UnityEngine.SceneManagement.SceneManager.GetSceneAt(i);
+            if (open.isDirty || string.IsNullOrEmpty(open.path))
+            {
+                Signal(request.id, "Rejected: unsaved scene");
+                return;
+            }
+        }
+        id = request.id;
+        SessionState.SetString(Key + ".id", id);
+        SessionState.SetString(Key + ".previous", AssetDatabase.GetAssetPath(EditorSceneManager.playModeStartScene) ?? "");
+        SessionState.SetBool(Key + ".complete", false);
+        deadline = EditorApplication.timeSinceStartup + request.timeout;
+        SessionState.SetString(Key + ".deadline", deadline.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+        SessionState.SetString(Key, json);
+        try
+        {
+            EditorSceneManager.playModeStartScene = scene;
+            EditorApplication.isPlaying = true;
+        }
+        catch
+        {
+            Finish();
+            throw;
+        }
+    }
+
+    private static void Watch()
+    {
+        if (string.IsNullOrEmpty(id) || EditorApplication.timeSinceStartup < deadline) return;
+        if (EditorApplication.isPlayingOrWillChangePlaymode) EditorApplication.isPlaying = false;
+        else Finish();
+    }
+
+    private static void Finish()
+    {
+        if (string.IsNullOrEmpty(id)) return;
+        string previous = SessionState.GetString(Key + ".previous", "");
+        EditorSceneManager.playModeStartScene = string.IsNullOrEmpty(previous)
+            ? null : AssetDatabase.LoadAssetAtPath<SceneAsset>(previous);
+        string finished = id;
+        id = "";
+        SessionState.EraseString(Key);
+        SessionState.EraseString(Key + ".id");
+        Signal(finished, SessionState.GetBool(Key + ".complete", false)
+            ? "complete" : "Capture interrupted or timed out");
+    }
+
+    private static void Signal(string run, string result)
+    {
+        string path = "Temp/FactoryPerformance-" + run;
+        File.WriteAllText(path + ".tmp", result);
+        File.Move(path + ".tmp", path + ".done");
     }
 }

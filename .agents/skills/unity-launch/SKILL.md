@@ -1,6 +1,6 @@
 ---
 name: unity-launch
-description: Open or run the Factory-with-DOTS Unity project on Windows, including batch compilation, Play Mode workflows, and executeMethod tasks. Discover the required Editor version and stop if any Unity Editor is already running. Use factory-performance for performance captures.
+description: Open or run the Factory-with-DOTS Unity project on Windows, including batch compilation, Play Mode workflows, and executeMethod tasks. Reuse the matching open Editor via Unity CLI and com.unity.pipeline, or launch the exact required version when no Editor is open. Use factory-performance for performance captures.
 ---
 
 # Unity Editor launch
@@ -10,19 +10,44 @@ SKILL.md (`../../..`); the current checkout is D:/UnityProject/Factory-with-DOTS
 Use it for this checkout. Performance scenarios are defined by the sibling
 [factory-performance skill](../factory-performance/SKILL.md).
 
-## Existing Editor is a stop condition
+## Prefer the open project
 
-Before starting a Unity task, check `Get-Process -Name Unity -ErrorAction SilentlyContinue`.
-If any Unity Editor exists, stop this Unity task and tell the user to close the Editor before
-continuing. This applies to the same project and other projects. Do not launch another Editor,
-attach/reuse the existing instance, close it, or stop its Licensing Client. Do not modify the
-project, trigger imports, or start builds while waiting. Explicitly requested skill maintenance
-itself does not require launching Unity and may continue.
+Check `Get-Process -Name Unity -ErrorAction SilentlyContinue` before Unity work.
+If any Editor exists, never start another. Use the existing interactive instance of this
+checkout through Unity CLI and the installed com.unity.pipeline package. In PowerShell 7.2+:
 
-Report process IDs only when useful. Never print full process command lines or raw Hub logs:
-they may contain access tokens. No command-line inspection is needed for this global stop rule.
-The bundled [Run-UnityBatch.ps1](scripts/Run-UnityBatch.ps1) enforces the stop condition before
-writing logs and again before launch. A blocked result is not permission to bypass the script.
+```powershell
+$session = '<skill-dir>/scripts/Invoke-UnitySession.ps1'
+& $session -Action Status
+```
+
+The helper prefers `$env:LOCALAPPDATA/Unity/bin/unity.exe` (tested with beta.13)
+over the older WindowsApps alias. It passes the absolute project path and checks
+the main Editor role, port, path and version. It returns compact JSON. Never target
+a process by name alone. Do not use MCP as an automatic fallback. If connection
+fails, check the CLI version, scoped status and package loading. Report a blocker
+if the matching instance is unavailable. Do not launch a second Editor.
+
+- Status confirms an open request. Scenes lists open scenes and dirty flags.
+- Console returns error entries and groundTruth counts. Preserve existing entries.
+- Compile calls `unity recompile` once (240 second timeout). Verify completion,
+  Status and Console groundTruth.compilationFailed. Do not infer success from idle alone.
+- Play and Stop use editor.playmode. Verify playMode afterwards. Stop only playback
+  started by this task or explicitly requested by the user. Check Scenes before
+  mutations and preserve unsaved edits. The mutex serializes individual calls only.
+- Wait for busy Editors. On disconnect or timeout recheck status before any further
+  action. Never blindly repeat a mutation, dismiss dialogs, save/discard changes,
+  close or kill the user's Editor, or stop licensing processes.
+- Run project regression with `./Tools/FactoryTest.ps1 EditMode`, PlayMode or All.
+  Optional -Filter matches a test name. Editor runs poll the returned operation ID.
+  Full suites can regenerate assets. Inspect the working tree before and after.
+- For performance use the factory-performance skill's Auto or Editor entry.
+- Batch-only methods calling EditorApplication.Exit
+  require no open Editors. Report that limitation for unsupported tasks. Never inject
+  batch arguments into a live session or bypass Run-UnityBatch.ps1.
+
+Never print full process command lines or raw Hub logs, which may contain tokens.
+With no running Editors use the launch instructions below.
 
 ## Resolve the project and Editor
 
@@ -43,11 +68,11 @@ by default. For interactive opening, launch the resolved Editor directly. Do not
 CLI discovery or a CLI attempt before either workflow.
 
 Use the official Unity CLI (`unity`) when the user requests it or a specific task benefits from
-its capabilities. Apply the existing-Editor stop check and exact project-version resolution
+its capabilities. Apply the no-running-Editors launch check and exact project-version resolution
 before any CLI launch.
-Resolve the CLI with `Get-Command unity`; if the current shell has a stale PATH, also check
-`$env:LOCALAPPDATA\Unity\bin\unity.exe`. Check `--version` and the relevant command's `--help`
-before choosing arguments; do not confuse the CLI binary with the Editor's `Unity.exe`.
+Prefer the same local CLI path as the helper. Check --version and command --help
+before choosing arguments. The CLI and the Editor are separate executables.
+Always pass the full project root. Never use close or quit on a user session.
 
 For opening a project, use the explicit project root and resolved Editor path:
 
@@ -59,10 +84,6 @@ For opening a project, use the explicit project root and resolved Editor path:
 Use CLI commands for compilation, Play Mode, or executeMethod workflows when the installed
 CLI supports the required operation and preserves the task's timeout, logs, window visibility,
 and owned-process cleanup. Inspect its help rather than assuming command names or flags.
-Only connect to an Editor started by the current task; CLI usage does not permit attaching
-to an Editor that was already open. For Pipeline commands, always pass the explicit
-`--project-path`; do not install or change project packages merely to select a launch method.
-
 If a chosen CLI workflow is unavailable or cannot meet the task's requirements, use the guarded
 batch wrapper or direct Editor launch below when it still satisfies the user's request. Do not retry
 after a CLI launch failure until you have checked whether it already started an Editor.
@@ -101,13 +122,13 @@ alone is insufficient when a method may return early. Factory ECS markers do not
 If Unity compiles but dotnet reports missing source types, regenerate ignored csproj/solution files
 through the installed IDE integration, then rerun the original build. With the Rider package, the
 CLI entry is Packages.Rider.Editor.RiderScriptEditor.SyncSolution; verify generated Compile entries.
-Close any running Editor first. Do not alter gameplay code to repair stale project files.
+Use this batch entry only when no Editor is running. Do not alter gameplay code to repair stale project files.
 
 On timeout/interruption, terminate only the batch Editor owned by this invocation. Never kill
 Licensing Clients by name or installation path; leave shared licensing processes untouched.
 Only clean up auxiliary processes when ownership by this invocation is proven.
 
-For launcher maintenance, run scripts/Test-UnityBatch.ps1. It mocks all process launches and
+For launcher maintenance, run scripts/Test-UnitySession.ps1 for reuse and scripts/Test-UnityBatch.ps1 for launch. It mocks all process launches and
 checks existing-Editor/race blocking, Windows argument round-trips, timeout and exception cleanup.
 It must not be replaced with a real Editor launch while the user has an Editor open.
 
